@@ -36,6 +36,7 @@ One cross-border payment produces exactly **four** Tazama messages: `pain.001` (
 | **`strategy.md`** | This document. The map, the reading routes, the precedence rules, and the indexing rule. Start here; then follow §3 rather than reading everything. |
 | **`core-knowledge.md`** | **The consolidated implementation authority for *what the system must do*.** Synthesizes all four user-story documents into one coherent model: the event model and audit-topic ground truth, MLA's pipeline and processing order, PII tokenization, the Event Envelope contract, PPA's nine-step pipeline, the full ISO 20022 field-mapping reference for all four messages, the correlation and three-tier durability model, the end-to-end failure and back-pressure chain, the security model, the NFRs, what was decided or removed, and the complete open register. Carries no material from outside the four source documents. **§13 (open register) and §14 (gaps in the document set) are the two sections to check before starting any new piece of work.** ~715 lines. |
 | **`engineering-rules.md`** | **The authority for *how* we build it.** Ten non-negotiables, the layering and ports-and-adapters architecture, SOLID calibrated to this codebase with each principle's stopping point stated, where to decouple and where explicitly not to, code style, the four-way failure classification, concurrency and state rules, config and secret handling, the observability question list, the testing standard (95% Jest plus what must be tested by category), the live-verification rule that outranks paper design, traceability, definition of done, and an anti-pattern list drawn from failure modes the story documents actually record. ~370 lines. |
+| **`cross-reference.md`** | **The POC-versus-stories comparison, and the register of where capture evidence contradicts a stated assumption.** Compares what was built and live-verified in `poc-mla-ppa` against what the four user-story documents now specify, at the level of business logic and flow rather than implementation. Opens with the seven forks that need a decision before code is written, then §2 — **the highest-value section** — tabulates fourteen points where the POC's captures contradict something a story states as settled fact. Follows with area-by-area comparison (ingestion, the identifier model, the envelope, the PPA pipeline, ISO translation, durability and the error path, security), then what the stories should absorb from the POC (§10), what the POC never built (§11), and a component-by-component reuse verdict (§12). **Read §1 and §2 before planning any implementation work; §12 before touching any POC module.** ~555 lines. |
 
 ### 2.2 Source material — `docs/user stories/`
 
@@ -57,6 +58,9 @@ Match the task to a route. Reading beyond the route is usually wasted context.
 | If the task is… | Read, in this order |
 | --- | --- |
 | **Orienting for the first time** | `strategy.md` §1 → `core-knowledge.md` §1–§2 → `engineering-rules.md` §1 |
+| **Planning implementation, or estimating any story** | `cross-reference.md` §1 (the seven forks) → §2 (contradicted facts) → §11 (what was never built) |
+| **Reusing or porting anything from the POC** | `cross-reference.md` §12 (reuse verdict) → the matching area section → the POC module itself |
+| **Questioning why the POC did something differently** | `cross-reference.md` §2 → the area section → `docs/docs-poc-mla-ppa/MLA-PPA-Technical-Design.md` for the full derivation |
 | **Writing any code at all** | `engineering-rules.md` in full (once) → `core-knowledge.md` for the section the change touches → the source story it implements |
 | **Implementing an MLA story** | `core-knowledge.md` §2–§3 → the story in `cch-mla-user-stories.md` → `engineering-rules.md` §6–§7, §10 |
 | **Implementing PII tokenization** | `core-knowledge.md` §4 + §3.2 (ordering) → `cch-pii-user-stories.md` in full → `engineering-rules.md` §8 |
@@ -92,6 +96,7 @@ The captures are ground truth — they are what MLA actually reads, not what the
 - **The four user-story documents are the requirements authority.** They define what must be built.
 - **`core-knowledge.md` is the consolidated implementation authority** — the working reference. It is a synthesis, so **where it disagrees with a story document, the story document wins and `core-knowledge.md` is corrected in the same commit.**
 - **`engineering-rules.md` is the authority on how code is written**, and its §11 (live verification) outranks any paper design, including `core-knowledge.md`, when they conflict.
+- **`cross-reference.md` is the authority on the POC relationship**, and on which side of a story/POC disagreement holds the evidence. It does not override a story document — where it says a story is wrong, that is a **finding to action**, not a change already made. Its §2 rows are the ones to raise with the story author.
 - **A review finding marked Resolved supersedes the story text it corrected**; a finding marked Open does not. Read both the finding table and the Actions table — their statuses are not always in step.
 
 ---
