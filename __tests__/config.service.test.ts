@@ -1,0 +1,164 @@
+// SPDX-License-Identifier: Apache-2.0
+import { loadConfiguration, type Environment } from '../src/services/config.service';
+
+/**
+ * Configuration is the one thing that must fail at boot rather than at first
+ * use (plan.md §3.3), so every rejection path below is a test of that contract,
+ * not of parsing trivia.
+ */
+
+const minimalEnabledKafka: Environment = {
+  KAFKA_ENABLED: 'true',
+  KAFKA_BROKERS: 'broker-1:9092',
+  KAFKA_GROUP_ID: 'cch-mla-dedicated',
+  KAFKA_AUDIT_TOPIC: 'topic-event-audit',
+};
+
+describe('loadConfiguration', () => {
+  describe('defaults', () => {
+    it('resolves a complete configuration from an empty environment', () => {
+      const config = loadConfiguration({});
+
+      expect(config.functionName).toBe('cch-mla');
+      expect(config.nodeEnv).toBe('dev');
+      expect(config.host).toBe('0.0.0.0');
+      expect(config.port).toBe(3001);
+      expect(config.logLevel).toBe('info');
+      expect(config.logPretty).toBe(false);
+    });
+
+    it('defaults the Kafka consumer to disabled so the service starts with no broker present', () => {
+      const config = loadConfiguration({});
+
+      expect(config.kafka.enabled).toBe(false);
+      expect(config.kafka.brokers).toEqual(['localhost:9092']);
+      expect(config.kafka.clientId).toBe('cch-mla');
+      expect(config.kafka.groupId).toBe('cch-mla-ingestion');
+      expect(config.kafka.fromBeginning).toBe(false);
+    });
+
+    it('defaults the audit topic to the confirmed topic name, not the POC placeholder', () => {
+      expect(loadConfiguration({}).kafka.auditTopic).toBe('topic-event-audit');
+    });
+
+    it('defaults the PPA delivery placeholders', () => {
+      const { ppa } = loadConfiguration({});
+
+      expect(ppa).toEqual({
+        baseUrl: 'https://localhost:3002',
+        timeoutMs: 5000,
+        maxRetries: 3,
+        retryBaseMs: 1000,
+        reprobeIntervalMs: 10_000,
+      });
+    });
+
+    it('reads from process.env when no environment is supplied', () => {
+      expect(loadConfiguration().functionName).toBeDefined();
+    });
+  });
+
+  describe('supplied values', () => {
+    it('takes every supplied value over its default', () => {
+      const config = loadConfiguration({
+        ...minimalEnabledKafka,
+        FUNCTION_NAME: 'mla-one',
+        NODE_ENV: 'production',
+        HOST: '127.0.0.1',
+        PORT: '8080',
+        LOG_LEVEL: 'debug',
+        LOG_PRETTY: 'true',
+        KAFKA_CLIENT_ID: 'mla-client',
+        KAFKA_FROM_BEGINNING: 'true',
+        PPA_BASE_URL: 'https://ppa.internal:8443',
+        PPA_TIMEOUT_MS: '2500',
+        PPA_MAX_RETRIES: '5',
+        PPA_RETRY_BASE_MS: '250',
+        PPA_REPROBE_INTERVAL_MS: '30000',
+      });
+
+      expect(config.functionName).toBe('mla-one');
+      expect(config.nodeEnv).toBe('production');
+      expect(config.host).toBe('127.0.0.1');
+      expect(config.port).toBe(8080);
+      expect(config.logLevel).toBe('debug');
+      expect(config.logPretty).toBe(true);
+      expect(config.kafka.clientId).toBe('mla-client');
+      expect(config.kafka.fromBeginning).toBe(true);
+      expect(config.ppa.baseUrl).toBe('https://ppa.internal:8443');
+      expect(config.ppa.timeoutMs).toBe(2500);
+      expect(config.ppa.maxRetries).toBe(5);
+      expect(config.ppa.retryBaseMs).toBe(250);
+      expect(config.ppa.reprobeIntervalMs).toBe(30_000);
+    });
+
+    it('treats an empty or whitespace-only value as unset', () => {
+      const config = loadConfiguration({ FUNCTION_NAME: '', HOST: '   ' });
+
+      expect(config.functionName).toBe('cch-mla');
+      expect(config.host).toBe('0.0.0.0');
+    });
+
+    it('trims surrounding whitespace', () => {
+      expect(loadConfiguration({ FUNCTION_NAME: '  mla-one  ' }).functionName).toBe('mla-one');
+    });
+
+    it('accepts a log level in any case', () => {
+      expect(loadConfiguration({ LOG_LEVEL: 'WARN' }).logLevel).toBe('warn');
+    });
+
+    it('splits a broker list and trims each entry', () => {
+      const config = loadConfiguration({ KAFKA_BROKERS: ' a:9092 , b:9092 ,, c:9092 ' });
+
+      expect(config.kafka.brokers).toEqual(['a:9092', 'b:9092', 'c:9092']);
+    });
+  });
+
+  describe('required when the consumer is enabled', () => {
+    it('accepts an enabled consumer with every required value present', () => {
+      const config = loadConfiguration(minimalEnabledKafka);
+
+      expect(config.kafka.enabled).toBe(true);
+      expect(config.kafka.groupId).toBe('cch-mla-dedicated');
+      expect(config.kafka.auditTopic).toBe('topic-event-audit');
+      expect(config.kafka.brokers).toEqual(['broker-1:9092']);
+    });
+
+    it.each([['KAFKA_BROKERS'], ['KAFKA_GROUP_ID'], ['KAFKA_AUDIT_TOPIC']])(
+      'refuses to resolve when %s is missing and the consumer is enabled',
+      (name) => {
+        const env: Environment = { ...minimalEnabledKafka, [name]: undefined };
+
+        expect(() => loadConfiguration(env)).toThrow(`Required environment variable ${name} is not set`);
+      },
+    );
+
+    it('rejects a broker list that resolves to no brokers', () => {
+      expect(() => loadConfiguration({ ...minimalEnabledKafka, KAFKA_BROKERS: ' , , ' })).toThrow(
+        'KAFKA_BROKERS must list at least one broker',
+      );
+    });
+  });
+
+  describe('malformed values are fatal, never silently defaulted', () => {
+    it('rejects a non-numeric number', () => {
+      expect(() => loadConfiguration({ PPA_TIMEOUT_MS: 'soon' })).toThrow(
+        'Environment variable PPA_TIMEOUT_MS must be a number, got "soon"',
+      );
+    });
+
+    it('rejects a boolean that is neither "true" nor "false"', () => {
+      expect(() => loadConfiguration({ KAFKA_ENABLED: 'yes' })).toThrow(
+        'Environment variable KAFKA_ENABLED must be "true" or "false", got "yes"',
+      );
+    });
+
+    it.each([['0'], ['65536'], ['3001.5']])('rejects PORT=%s as out of range or non-integer', (port) => {
+      expect(() => loadConfiguration({ PORT: port })).toThrow('Environment variable PORT must be an integer between 1 and 65535');
+    });
+
+    it('rejects an unrecognised log level rather than falling back to info', () => {
+      expect(() => loadConfiguration({ LOG_LEVEL: 'chatty' })).toThrow('Environment variable LOG_LEVEL must be one of');
+    });
+  });
+});

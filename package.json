@@ -1,0 +1,50 @@
+{
+  "name": "cch-mla",
+  "version": "0.1.0",
+  "description": "Mojaloop Adaptor (MLA) - consumes COMESA DRPP's Kafka audit topic and relays each payment event to the PPA as an Event Envelope",
+  "main": "build/index.js",
+  "types": "build/index.d.ts",
+  "scripts": {
+    "build": "tsc --project tsconfig.json",
+    "start": "node -r dotenv/config build/index.js",
+    "dev": "ts-node -r dotenv/config src/index.ts",
+    "clean": "npx rimraf build node_modules coverage package-lock.json",
+    "fix": "npm run fix:prettier && npm run fix:eslint",
+    "fix:eslint": "eslint --fix \"**/*.ts\"",
+    "fix:prettier": "prettier --write \"**/*.ts\"",
+    "lint": "npm run lint:eslint && npm run lint:prettier",
+    "lint:eslint": "eslint \"**/*.ts\"",
+    "lint:prettier": "prettier --check \"**/*.ts\"",
+    "test": "jest --config=jest.config.ts --passWithNoTests --forceExit",
+    "test:watch": "jest --config=jest.config.ts --watch"
+  },
+  "author": "Paysys Labs",
+  "license": "Apache-2.0",
+  "engines": {
+    "node": ">=22.17"
+  },
+  "dependencies": {
+    "dotenv": "^17.2.1",
+    "fastify": "^5.4.0",
+    "kafkajs": "^2.2.4",
+    "pino": "^9.7.0",
+    "tslib": "^2.8.1"
+  },
+  "devDependencies": {
+    "@eslint-community/eslint-plugin-eslint-comments": "^4.5.0",
+    "@stylistic/eslint-plugin": "^5.2.3",
+    "@types/jest": "^30.0.0",
+    "@types/node": "^22.15.0",
+    "@typescript-eslint/eslint-plugin": "^8.40.0",
+    "@typescript-eslint/parser": "^8.40.0",
+    "eslint": "^9.33.0",
+    "eslint-config-love": "^121.0.0",
+    "eslint-config-prettier": "^10.1.8",
+    "jest": "^30.0.5",
+    "pino-pretty": "^13.0.0",
+    "prettier": "^3.6.2",
+    "ts-jest": "^29.4.1",
+    "ts-node": "^10.9.2",
+    "typescript": "~5.8.3"
+  }
+}

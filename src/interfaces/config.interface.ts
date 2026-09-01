@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: Apache-2.0
+
+export interface KafkaConfig {
+  /**
+   * When false the service starts, serves its HTTP surface and passes health
+   * checks with no broker present (plan.md §3.3). Readiness reports the
+   * consumer as DISABLED rather than DOWN.
+   */
+  enabled: boolean;
+  brokers: string[];
+  clientId: string;
+  /**
+   * R-18: must be dedicated to the MLA. A reused DRPP-internal group name can
+   * steal partition assignments from a live payment-path handler. The real
+   * value is issued by CCH (plan.md §13.2).
+   */
+  groupId: string;
+  fromBeginning: boolean;
+  /** MLA's sole Kafka ingress - the audit topic, not a per-action primary topic (core-knowledge.md §2.1). */
+  auditTopic: string;
+}
+
+/**
+ * Delivery configuration. No PPA client exists yet - delivery is Phase 5
+ * (plan.md §8); every value here is a placeholder, and the timeouts are FSD
+ * Open Item #1, not agreed (plan.md §13.2).
+ */
+export interface PpaConfig {
+  baseUrl: string;
+  timeoutMs: number;
+  maxRetries: number;
+  retryBaseMs: number;
+  reprobeIntervalMs: number;
+}
+
+export interface Configuration {
+  functionName: string;
+  nodeEnv: string;
+  host: string;
+  port: number;
+  logLevel: string;
+  logPretty: boolean;
+  kafka: KafkaConfig;
+  ppa: PpaConfig;
+}

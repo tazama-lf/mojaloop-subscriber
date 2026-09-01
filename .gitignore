@@ -1,2 +1,18 @@
-/docs
-CLAUDE.md
+# SPDX-License-Identifier: Apache-2.0
+node_modules/
+build
+coverage
+.nyc_output
+
+# Logs
+logs
+*.log
+npm-debug.log*
+
+# dotenv environment variables file
+.env
+
+# certificates
+*.crt
+*.pem
+*.key

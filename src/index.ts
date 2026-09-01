@@ -1,0 +1,131 @@
+// SPDX-License-Identifier: Apache-2.0
+import * as util from 'node:util';
+import type { FastifyInstance } from 'fastify';
+import { createHttpServer } from './clients/fastify.client';
+import { KafkaClient } from './clients/kafka.client';
+import { LoggerService } from './clients/logger.client';
+import type { Configuration } from './interfaces/config.interface';
+import type { KafkaConnection } from './interfaces/kafka.interface';
+import type { Logger } from './interfaces/logger.interface';
+import { loadConfiguration } from './services/config.service';
+import { createHealthProvider, resolveKafkaReadiness } from './services/health.service';
+
+/**
+ * Composition root: reads configuration, builds the clients, injects them, and
+ * starts the service. It is the only place anything is constructed - no service
+ * reaches for a module-level singleton (engineering-rules.md §2.1).
+ */
+
+const EXIT_CODE_OK = 0;
+const EXIT_CODE_ERROR = 1;
+
+/**
+ * Used only to report a failure that happens before configuration is available
+ * to build the real logger with. Not application configuration - the fixed
+ * values here exist so a config error is still reported in structured form
+ * rather than through `console`.
+ */
+const bootstrapLogger = new LoggerService('cch-mla', 'info', false);
+
+interface Service {
+  config: Configuration;
+  logger: Logger;
+  server: FastifyInstance;
+  kafka?: KafkaConnection;
+}
+
+const build = (): Service => {
+  const config = loadConfiguration();
+  const logger = new LoggerService(config.functionName, config.logLevel, config.logPretty);
+  const kafka = config.kafka.enabled ? new KafkaClient(config.kafka, logger) : undefined;
+
+  const health = createHealthProvider(config.functionName, () =>
+    resolveKafkaReadiness(config.kafka.enabled, kafka?.isConnected() ?? false),
+  );
+
+  return { config, logger, server: createHttpServer(health), kafka };
+};
+
+/**
+ * A broker that is unreachable at startup is transient, not fatal: the service
+ * stays up and reports `/health/ready` DOWN so the orchestrator keeps it out of
+ * rotation. Reconnection policy belongs with the consumer itself in Phase 2
+ * (plan.md §5), not here.
+ */
+const connectKafka = async (service: Service): Promise<void> => {
+  if (service.kafka === undefined) {
+    service.logger.log('Kafka disabled - starting without a broker', 'start');
+    return;
+  }
+
+  try {
+    await service.kafka.connect();
+  } catch (err) {
+    service.logger.error('Kafka consumer failed to connect at startup', err, 'start');
+  }
+};
+
+const start = async (service: Service): Promise<void> => {
+  await service.server.listen({ port: service.config.port, host: service.config.host });
+  service.logger.log(`Listening on ${service.config.host}:${String(service.config.port)}`, 'start');
+  await connectKafka(service);
+};
+
+/**
+ * Stop consuming before closing the HTTP server, never after: an in-flight
+ * record still needs its PPA dispatch and offset commit to finish, and tearing
+ * the process down underneath it would leave the offset uncommitted for an
+ * event the PPA had already accepted (engineering-rules.md N1).
+ */
+const shutdown = async (service: Service, signal: string): Promise<void> => {
+  service.logger.log(`Received ${signal}, shutting down`, 'shutdown');
+  try {
+    await service.kafka?.disconnect();
+    await service.server.close();
+  } catch (err) {
+    service.logger.error('Error during shutdown', err, 'shutdown');
+  }
+};
+
+const registerSignalHandlers = (service: Service): void => {
+  const onSignal = (signal: string) => (): void => {
+    shutdown(service, signal)
+      .then(() => {
+        process.exit(EXIT_CODE_OK);
+      })
+      .catch((err: unknown) => {
+        service.logger.error(`Shutdown on ${signal} failed`, err, 'shutdown');
+        process.exit(EXIT_CODE_ERROR);
+      });
+  };
+
+  process.on('SIGTERM', onSignal('SIGTERM'));
+  process.on('SIGINT', onSignal('SIGINT'));
+
+  process.on('uncaughtException', (err) => {
+    service.logger.error('uncaughtException', err, 'process');
+  });
+
+  process.on('unhandledRejection', (err) => {
+    service.logger.error(`unhandledRejection: ${util.inspect(err)}`, err, 'process');
+  });
+};
+
+/** Invalid configuration is fatal - the service refuses to start rather than run degraded (engineering-rules.md §6.1). */
+const bootstrap = async (): Promise<void> => {
+  let service: Service;
+  try {
+    service = build();
+  } catch (err) {
+    bootstrapLogger.error('Invalid configuration - refusing to start', err, 'bootstrap');
+    process.exit(EXIT_CODE_ERROR);
+  }
+
+  registerSignalHandlers(service);
+  await start(service);
+};
+
+bootstrap().catch((err: unknown) => {
+  bootstrapLogger.error('Failed to start cch-mla', err, 'bootstrap');
+  process.exit(EXIT_CODE_ERROR);
+});

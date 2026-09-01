@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# CI gates for cch-mla. Both gates below are wired in Phase 0, before there is
+# any code to be tempted to exempt (plan.md §3.3):
+#
+#   lint  - zero errors (engineering-rules.md N8; warnings are permitted)
+#   test  - jest, failing at coverageThreshold 96 set in jest.config.ts, so the
+#           pipeline fails at exactly the bar the suite fails at locally
+#
+# The build image matches the Dockerfile's BUILD_IMAGE so CI compiles against
+# the same Node the container runs.
+
+image: node:22-bullseye
+
+stages:
+  - build
+  - verify
+
+cache:
+  key:
+    files:
+      - package-lock.json
+  paths:
+    - .npm/
+
+.node_setup: &node_setup
+  before_script:
+    - npm ci --cache .npm --prefer-offline
+
+build:
+  stage: build
+  <<: *node_setup
+  script:
+    - npm run build
+  artifacts:
+    paths:
+      - build/
+    expire_in: 1 day
+
+lint:
+  stage: verify
+  <<: *node_setup
+  script:
+    - npm run lint
+
+test:
+  stage: verify
+  <<: *node_setup
+  script:
+    - npm test
+  coverage: '/All files[^|]*\|[^|]*\s+([\d\.]+)/'
+  artifacts:
+    when: always
+    paths:
+      - coverage/
+    expire_in: 1 week
