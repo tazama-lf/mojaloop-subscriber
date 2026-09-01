@@ -1,93 +1,75 @@
-# cch-mla
+# cch-mla — Mojaloop Adaptor
 
+**CCH FRMS | Paysys Labs.** Production implementation of the Mojaloop Adaptor (MLA), including its PII tokenization step.
 
+## Context
 
-## Getting started
+CCH FRMS is a fraud-detection deployment of Tazama sitting behind COMESA's DRPP — a Mojaloop-based payment switch handling cross-border P2P transfers. Tazama needs to see every quote, FX quote, transfer and FX transfer as it happens, in ISO 20022 form, to make a fraud decision before or as a payment settles. Mojaloop does not speak ISO 20022 natively and has no reason to expose its internal event stream directly to a system sitting in a different network and trust boundary.
 
-To make it easy for you to get started with GitLab, here's a list of recommended next steps.
-
-Already a pro? Just edit this README.md and make it your own. Want to make it easy? [Use the template at the bottom](#editing-this-readme)!
-
-## Add your files
-
-* [Create](https://docs.gitlab.com/ee/user/project/repository/web_editor.html#create-a-file) or [upload](https://docs.gitlab.com/ee/user/project/repository/web_editor.html#upload-a-file) files
-* [Add files using the command line](https://docs.gitlab.com/topics/git/add_files/#add-files-to-a-git-repository) or push an existing Git repository with the following command:
+Two adaptor services close that gap:
 
 ```
-cd existing_repo
-git remote add origin http://10.0.70.91/open-frms/cch-frms/cch-mla.git
-git branch -M main
-git push -uf origin main
+Mojaloop DRPP ──Kafka──▶  MLA  ──Event Envelope, HTTPS + mTLS──▶  PPA  ──ISO 20022──▶  Tazama TMS
+   (Mojaloop boundary)                                              (Tazama boundary)
 ```
 
-## Integrate with your tools
+- **MLA (Mojaloop Adaptor)** — this repository. Sits inside Mojaloop's network boundary. Consumes one Kafka audit topic, works out what each event is, protects the personal data it carries, packages it into a standard envelope, and hands it to the PPA. It does no correlation, no enrichment, and no ISO 20022 translation — by design, that restraint is what lets it hold no Tazama-scoped credential.
+- **PPA (Payment Platform Adaptor)** — a separate component, inside Tazama's boundary. Accumulates each payment's state across its several events, translates to ISO 20022, and submits to Tazama's TMS. Not implemented in this repository; referenced here only for context.
 
-* [Set up project integrations](http://10.0.70.91/open-frms/cch-frms/cch-mla/-/settings/integrations)
+## The problem this component solves
 
-## Collaborate with your team
+Mojaloop publishes every event for a payment — quote, FX quote, transfer prepare, transfer fulfil — onto a forensic audit topic, but not in a form anything downstream can use directly:
 
-* [Invite team members and collaborators](https://docs.gitlab.com/ee/user/project/members/)
-* [Create a new merge request](https://docs.gitlab.com/ee/user/project/merge_requests/creating_merge_requests.html)
-* [Automatically close issues from merge requests](https://docs.gitlab.com/ee/user/project/issues/managing_issues.html#closing-issues-automatically)
-* [Enable merge request approvals](https://docs.gitlab.com/ee/user/project/merge_requests/approvals/)
-* [Set auto-merge](https://docs.gitlab.com/user/project/merge_requests/auto_merge/)
+- Events aren't announced by type; the MLA has to work out what each one is.
+- The topic double-writes some events and single-writes others, asymmetrically — naively forwarding everything would duplicate messages downstream, and naively filtering could drop real ones.
+- Every event carries personally identifiable information (MSISDNs, legal names) that must not cross into Tazama's boundary unprotected.
+- Every event must be authenticated as genuinely DFSP-signed before it's trusted.
+- Nothing may be lost, and nothing may be silently duplicated, even across a crash, a restart, or a downstream outage.
 
-## Test and Deploy
+The MLA is the one component positioned to solve all of this exactly once, at the boundary, instead of leaving each downstream consumer to solve it independently.
 
-Use the built-in continuous integration in GitLab.
+## Current status
 
-* [Get started with GitLab CI/CD](https://docs.gitlab.com/ee/ci/quick_start/)
-* [Analyze your code for known vulnerabilities with Static Application Security Testing (SAST)](https://docs.gitlab.com/ee/user/application_security/sast/)
-* [Deploy to Kubernetes, Amazon EC2, or Amazon ECS using Auto Deploy](https://docs.gitlab.com/ee/topics/autodevops/requirements.html)
-* [Use pull-based deployments for improved Kubernetes management](https://docs.gitlab.com/ee/user/clusters/agent/)
-* [Set up protected environments](https://docs.gitlab.com/ee/ci/environments/protected_environments.html)
+**Design and requirements work is complete; implementation has not started.** This repository holds the full knowledge base — synthesized requirements, the epic/story breakdown, engineering policy, and a detailed comparison against an earlier proof of concept — but no application code yet. Code will be built **iteratively, one epic at a time**, each piece live-verified against real data before it's considered done.
 
-***
+## Scope of this repository
 
-# Editing this README
+**MLA and its PII tokenization step only.** Tokenization was originally specified as a separate upstream component but is now built as part of MLA's own processing pipeline — see the PII epic below. PPA is out of scope here; its user stories live alongside MLA's for cross-reference, but PPA is implemented elsewhere.
 
-When you're ready to make this README your own, just edit this file and use the handy template below (or feel free to structure it however you want - this is just a starting point!). Thanks to [makeareadme.com](https://www.makeareadme.com/) for this template.
+## The major steps, at a high level
 
-## Suggestions for a good README
+One cross-border payment produces exactly four Tazama messages downstream, and the MLA is the pipeline every event of that payment passes through first. In order:
 
-Every project is different, so consider which of these sections apply to yours. The sections used in the template are suggestions for most open source projects. Also keep in mind that while a README can be too long and detailed, too long is better than too short. If you think your README is too long, consider utilizing another form of documentation rather than cutting out information.
+| Step | What it does |
+| --- | --- |
+| **1. Ingest** | Subscribe to the one Mojaloop audit topic, and only that topic. Resume from the last committed offset on every restart — never lose an event, never re-process cleanly. |
+| **2. Classify** | Work out which of the four event types (quote, FX quote, transfer, FX transfer) a given record is, and select the one canonical record where the topic carries duplicates. |
+| **3. Decode** | Extract the usable payload from transfer/FX-transfer events, which arrive base64-encoded. |
+| **4. Validate** | Check every event's DFSP signature before trusting or touching its content. |
+| **5. Tokenize** | Replace party-identity fields (MSISDNs, legal names) with deterministic tokens — after signature validation, never before, so the signature still checks out against what was actually signed. |
+| **6. Envelope** | Package the validated, tokenized event into a standard Event Envelope — the one contract the PPA ever sees. |
+| **7. Deliver** | Hand the envelope to the PPA over an authenticated channel, and only advance the Kafka offset once the PPA has durably accepted it. Retry and circuit-break on failure rather than dropping anything. |
 
-## Name
-Choose a self-explaining name for your project.
+These map directly onto the epics we'll build against, in this order:
 
-## Description
-Let people know what your project can do specifically. Provide context and add a link to any reference visitors might be unfamiliar with. A list of Features or a Background subsection can also be added here. If there are alternatives to your project, this is a good place to list differentiating factors.
+1. **Epic 1 — Kafka Subscription & Audit Topic Ingestion** (US-MLA-01–03): subscribe, classify, decode.
+2. **Epic 2 — Envelope Construction & JWS Validation** (US-MLA-04–05): build the envelope, validate signatures.
+3. **Epic PII — Tokenization** (US-PII-01–02): tokenize party identity fields, in the correct order relative to Epic 2.
+4. **Epic 3 — Delivery to PPA & Offset Management** (US-MLA-06–07): deliver, retry, circuit-break, commit the offset.
 
-## Badges
-On some READMEs, you may see small images that convey metadata, such as whether or not all the tests are passing for the project. You can use Shields to add some to your README. Many services also have instructions for adding a badge.
 
-## Visuals
-Depending on what you are making, it can be a good idea to include screenshots or even a video (you'll frequently see GIFs rather than actual videos). Tools like ttygif can help, but check out Asciinema for a more sophisticated method.
+## Relationship to the earlier proof of concept
 
-## Installation
-Within a particular ecosystem, there may be a common way of installing things, such as using Yarn, NuGet, or Homebrew. However, consider the possibility that whoever is reading your README is a novice and would like more guidance. Listing specific steps helps remove ambiguity and gets people to using your project as quickly as possible. If it only runs in a specific context like a particular programming language version or operating system or has dependencies that have to be installed manually, also add a Requirements subsection.
+An earlier POC (`poc-mla-ppa`) proved the MLA/PPA split end to end against real captured Mojoloop data, a live Tazama TMS, and a live ValKey. 
 
-## Usage
-Use examples liberally, and show the expected output if you can. It's helpful to have inline the smallest example of usage that you can demonstrate, while providing links to more sophisticated examples if they are too long to reasonably include in the README.
+It is a **structural precedent, not a specification**: file layout, the offset-gated durability contract, and the retry/circuit-breaker shape carry forward largely as-is. Several of its concrete decisions do not — where the POC's captures and the current user stories disagree,is recorded of which side holds the evidence, item by item. Nothing from the POC is reused into this codebase without that comparison having been made first.
 
-## Support
-Tell people where they can go to for help. It can be any combination of an issue tracker, a chat room, an email address, etc.
+## Engineering rules and how we'll work
 
-## Roadmap
-If you have ideas for releases in the future, it is a good idea to list them in the README.
+This is production-grade work carrying real payment traffic into a fraud-detection pipeline, built with rigorous engineering and above 95% automated test coverage on every piece of code — not bolted on after the fact:
 
-## Contributing
-State if you are open to contributions and what your requirements are for accepting them.
+- **SOLID, applied where it earns its place — not for its own sake.** Decoupling happens at real seams (I/O, policy vs. mechanism); the code stays readable and maintainable over cleverness. 
+- **We don't just design on paper — we live-verify.** Every feature is proven against something real (real captures, a real broker, a real downstream) before it's called done, the same discipline the POC used to find its own real bugs. See §11.
+- **Above 95% Jest coverage, zero lint errors, as a floor — not the target.** Every table row, every failure path, and every race gets its own test, written alongside the code rather than after it.
+- **One epic at a time.** We build, test and verify each story before moving to the next, updating documentation in the same commit as the code that made it true.
 
-For people who want to make changes to your project, it's helpful to have some documentation on how to get started. Perhaps there is a script that they should run or some environment variables that they need to set. Make these steps explicit. These instructions could also be useful to your future self.
-
-You can also document commands to lint the code or run tests. These steps help to ensure high code quality and reduce the likelihood that the changes inadvertently break something. Having instructions for running tests is especially helpful if it requires external setup, such as starting a Selenium server for testing in a browser.
-
-## Authors and acknowledgment
-Show your appreciation to those who have contributed to the project.
-
-## License
-For open source projects, say how it is licensed.
-
-## Project status
-If you have run out of energy or time for your project, put a note at the top of the README saying that development has slowed down or stopped completely. Someone may choose to fork your project or volunteer to step in as a maintainer or owner, allowing your project to keep going. You can also make an explicit request for maintainers.
