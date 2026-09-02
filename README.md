@@ -30,7 +30,8 @@ The MLA is the one component positioned to solve all of this exactly once, at th
 
 ## Current status
 
-**Design and requirements work is complete; implementation has not started.** This repository holds the full knowledge base — synthesized requirements, the epic/story breakdown, engineering policy, and a detailed comparison against an earlier proof of concept — but no application code yet. Code will be built **iteratively, one epic at a time**, each piece live-verified against real data before it's considered done.
+**Phase 0 (scaffolding) is built and live-verified.** The TypeScript + Fastify skeleton, its typed configuration, health endpoints, and CI gates exist and pass; no pipeline logic exists yet. Code is being built **iteratively, one epic at a time**, each piece live-verified against real data before it's considered done
+
 
 ## Scope of this repository
 
@@ -69,7 +70,7 @@ It is a **structural precedent, not a specification**: file layout, the offset-g
 This is production-grade work carrying real payment traffic into a fraud-detection pipeline, built with rigorous engineering and above 95% automated test coverage on every piece of code — not bolted on after the fact:
 
 - **SOLID, applied where it earns its place — not for its own sake.** Decoupling happens at real seams (I/O, policy vs. mechanism); the code stays readable and maintainable over cleverness. 
-- **We don't just design on paper — we live-verify.** Every feature is proven against something real (real captures, a real broker, a real downstream) before it's called done, the same discipline the POC used to find its own real bugs. See [`engineering-rules.md`](docs/engineering-rules.md) §11.
+- **We don't just design on paper — we live-verify.** Every feature is proven against something real (real captures, a real broker, a real downstream) before it's called done, the same discipline the POC used to find its own real bugs.
 - **Above 95% Jest coverage, zero lint errors — enforced by a CI gate, not by good intentions.** Every table row, every failure path, and every race gets its own test, written alongside the code rather than after it.
 - **One epic at a time.** We build, test and verify each story before moving to the next, updating documentation in the same commit as the code that made it true.
 
