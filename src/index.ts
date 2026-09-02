@@ -9,6 +9,7 @@ import type { KafkaConnection } from './interfaces/kafka.interface';
 import type { Logger } from './interfaces/logger.interface';
 import { loadConfiguration } from './services/config.service';
 import { createHealthProvider, resolveKafkaReadiness } from './services/health.service';
+import { createIngestionHandler } from './services/ingestion-consumer.service';
 
 /**
  * Composition root: reads configuration, builds the clients, injects them, and
@@ -49,8 +50,16 @@ const build = (): Service => {
 /**
  * A broker that is unreachable at startup is transient, not fatal: the service
  * stays up and reports `/health/ready` DOWN so the orchestrator keeps it out of
- * rotation. Reconnection policy belongs with the consumer itself in Phase 2
- * (plan.md §5), not here.
+ * rotation.
+ *
+ * Connect, then join the audit topic's consumer group, then start consuming
+ * with `createIngestionHandler` (`services/ingestion-consumer.service.ts`) -
+ * Phase 2's own per-record decision (parse → FX-quote-rejection check →
+ * canonical selection → classification → payload selection), wired to the
+ * real broker for the first time. `kafka.run(...)` resolves once
+ * consumption has *started*, not once it ends (kafkajs's own behaviour,
+ * confirmed live against the harness in Phase 2's first checklist item) -
+ * it does not block startup.
  */
 const connectKafka = async (service: Service): Promise<void> => {
   if (service.kafka === undefined) {
@@ -60,8 +69,10 @@ const connectKafka = async (service: Service): Promise<void> => {
 
   try {
     await service.kafka.connect();
+    await service.kafka.subscribe();
+    await service.kafka.run(createIngestionHandler(service.kafka, service.logger));
   } catch (err) {
-    service.logger.error('Kafka consumer failed to connect at startup', err, 'start');
+    service.logger.error('Kafka consumer failed to connect/subscribe/run at startup', err, 'start');
   }
 };
 
