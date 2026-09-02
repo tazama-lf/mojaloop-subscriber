@@ -30,7 +30,7 @@ The MLA is the one component positioned to solve all of this exactly once, at th
 
 ## Current status
 
-**Phase 0 (scaffolding) is built and live-verified.** The TypeScript + Fastify skeleton, its typed configuration, health endpoints, and CI gates exist and pass; no pipeline logic exists yet. Code is being built **iteratively, one epic at a time**, each piece live-verified against real data before it's considered done
+**Phase 0 (scaffolding) and Phase 1 (the local test harness) are both built and live-verified.** The TypeScript + Fastify skeleton, its typed configuration, health endpoints, and CI gates exist and pass. `tools/` now holds a real local Kafka broker (Redpanda via `docker-compose.dev.yml`), `capture-feeder` and `ppa-stub` (a fault-injecting mTLS test double for PPA), golden-file regression, and a named scenario library — everything needed to verify the pipeline against real captured traffic without a DRPP environment. **No pipeline logic exists yet** — nothing reads a Kafka record, classifies an event, or talks to PPA; that starts with Phase 2. Code is being built **iteratively, one epic at a time**, each piece live-verified against real data before it's considered done. See `docs - MLA/plan.md` §16 for the full record of what has been built and proven.
 
 
 ## Scope of this repository

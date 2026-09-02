@@ -1,0 +1,14 @@
+[
+  {
+    "label": "prepareTransfer[39]",
+    "sourceIndex": 39,
+    "partitionID": 1,
+    "offset": 77148
+  },
+  {
+    "label": "prepareTransfer[491]",
+    "sourceIndex": 491,
+    "partitionID": 10,
+    "offset": 77412
+  }
+]

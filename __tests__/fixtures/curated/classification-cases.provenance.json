@@ -1,0 +1,140 @@
+[
+  {
+    "label": "getPartiesByTypeAndID/start",
+    "sourceIndex": 0,
+    "partitionID": 1,
+    "offset": 77109
+  },
+  {
+    "label": "getPartiesByTypeAndID/egress",
+    "sourceIndex": 1,
+    "partitionID": 1,
+    "offset": 77110
+  },
+  {
+    "label": "putPartiesErrorByTypeAndID/start",
+    "sourceIndex": 8,
+    "partitionID": 1,
+    "offset": 77117
+  },
+  {
+    "label": "putPartiesByTypeAndID/start",
+    "sourceIndex": 13,
+    "partitionID": 1,
+    "offset": 77122
+  },
+  {
+    "label": "postFxQuotes/start",
+    "sourceIndex": 14,
+    "partitionID": 1,
+    "offset": 77123
+  },
+  {
+    "label": "postFxQuotes/egress",
+    "sourceIndex": 16,
+    "partitionID": 1,
+    "offset": 77125
+  },
+  {
+    "label": "(none)/egress",
+    "sourceIndex": 18,
+    "partitionID": 1,
+    "offset": 77127
+  },
+  {
+    "label": "fulfilTransfer/start",
+    "sourceIndex": 20,
+    "partitionID": 1,
+    "offset": 77129
+  },
+  {
+    "label": "notifyFxTransfer/egress",
+    "sourceIndex": 21,
+    "partitionID": 1,
+    "offset": 77130
+  },
+  {
+    "label": "commitTransfer/egress",
+    "sourceIndex": 22,
+    "partitionID": 1,
+    "offset": 77131
+  },
+  {
+    "label": "putFxQuotesByID/start",
+    "sourceIndex": 28,
+    "partitionID": 1,
+    "offset": 77137
+  },
+  {
+    "label": "putFxQuotesByID/egress",
+    "sourceIndex": 29,
+    "partitionID": 1,
+    "offset": 77138
+  },
+  {
+    "label": "postQuotes/start",
+    "sourceIndex": 30,
+    "partitionID": 1,
+    "offset": 77139
+  },
+  {
+    "label": "postQuotes/egress",
+    "sourceIndex": 31,
+    "partitionID": 1,
+    "offset": 77140
+  },
+  {
+    "label": "putQuotesByID/start",
+    "sourceIndex": 32,
+    "partitionID": 1,
+    "offset": 77141
+  },
+  {
+    "label": "putQuotesByID/egress",
+    "sourceIndex": 33,
+    "partitionID": 1,
+    "offset": 77142
+  },
+  {
+    "label": "prepareFxTransfer/start",
+    "sourceIndex": 34,
+    "partitionID": 1,
+    "offset": 77143
+  },
+  {
+    "label": "prepareFxTransfer/egress",
+    "sourceIndex": 35,
+    "partitionID": 1,
+    "offset": 77144
+  },
+  {
+    "label": "fulfilFxTransfer/start",
+    "sourceIndex": 36,
+    "partitionID": 1,
+    "offset": 77145
+  },
+  {
+    "label": "reserveFxTransfer/egress",
+    "sourceIndex": 37,
+    "partitionID": 1,
+    "offset": 77146
+  },
+  {
+    "label": "prepareTransfer/start",
+    "sourceIndex": 38,
+    "partitionID": 1,
+    "offset": 77147
+  },
+  {
+    "label": "prepareTransfer/egress",
+    "sourceIndex": 39,
+    "partitionID": 1,
+    "offset": 77148
+  },
+  {
+    "label": "putPartiesErrorByTypeAndID/egress",
+    "sourceIndex": 433,
+    "partitionID": 8,
+    "offset": 77655
+  }
+]

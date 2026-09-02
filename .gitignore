@@ -16,3 +16,7 @@ npm-debug.log*
 *.crt
 *.pem
 *.key
+
+# Phase 1 harness (plan.md §4) - local-only, never checked in
+build-tools
+tools/ppa-stub/output/

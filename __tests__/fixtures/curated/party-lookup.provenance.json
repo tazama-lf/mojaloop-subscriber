@@ -1,0 +1,32 @@
+[
+  {
+    "label": "getPartiesByTypeAndID/start",
+    "sourceIndex": 0,
+    "partitionID": 1,
+    "offset": 77109
+  },
+  {
+    "label": "getPartiesByTypeAndID/egress",
+    "sourceIndex": 1,
+    "partitionID": 1,
+    "offset": 77110
+  },
+  {
+    "label": "putPartiesErrorByTypeAndID/start",
+    "sourceIndex": 8,
+    "partitionID": 1,
+    "offset": 77117
+  },
+  {
+    "label": "putPartiesByTypeAndID/start",
+    "sourceIndex": 13,
+    "partitionID": 1,
+    "offset": 77122
+  },
+  {
+    "label": "putPartiesErrorByTypeAndID/egress",
+    "sourceIndex": 433,
+    "partitionID": 8,
+    "offset": 77655
+  }
+]

@@ -24,7 +24,10 @@ export default defineConfig([
       ecmaVersion: 2022,
       sourceType: 'module',
       parserOptions: {
-        project: ['./tsconfig.json'],
+        // tools/ carries its own tsconfig (CommonJS, no NodeNext extension
+        // requirement) - it is dev/test tooling, not part of the src/
+        // build (tools/tsconfig.json; plan.md §4).
+        project: ['./tsconfig.json', './tools/tsconfig.json'],
       },
     },
     rules: {

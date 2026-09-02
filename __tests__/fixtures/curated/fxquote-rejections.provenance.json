@@ -1,0 +1,116 @@
+[
+  {
+    "label": "fxQuoteRejection[18]",
+    "sourceIndex": 18,
+    "partitionID": 1,
+    "offset": 77127
+  },
+  {
+    "label": "fxQuoteRejection[19]",
+    "sourceIndex": 19,
+    "partitionID": 1,
+    "offset": 77128
+  },
+  {
+    "label": "fxQuoteRejection[60]",
+    "sourceIndex": 60,
+    "partitionID": 5,
+    "offset": 75676
+  },
+  {
+    "label": "fxQuoteRejection[63]",
+    "sourceIndex": 63,
+    "partitionID": 5,
+    "offset": 75679
+  },
+  {
+    "label": "fxQuoteRejection[64]",
+    "sourceIndex": 64,
+    "partitionID": 5,
+    "offset": 75680
+  },
+  {
+    "label": "fxQuoteRejection[173]",
+    "sourceIndex": 173,
+    "partitionID": 0,
+    "offset": 77708
+  },
+  {
+    "label": "fxQuoteRejection[183]",
+    "sourceIndex": 183,
+    "partitionID": 0,
+    "offset": 77718
+  },
+  {
+    "label": "fxQuoteRejection[185]",
+    "sourceIndex": 185,
+    "partitionID": 0,
+    "offset": 77720
+  },
+  {
+    "label": "fxQuoteRejection[191]",
+    "sourceIndex": 191,
+    "partitionID": 0,
+    "offset": 77726
+  },
+  {
+    "label": "fxQuoteRejection[203]",
+    "sourceIndex": 203,
+    "partitionID": 0,
+    "offset": 77738
+  },
+  {
+    "label": "fxQuoteRejection[259]",
+    "sourceIndex": 259,
+    "partitionID": 6,
+    "offset": 76945
+  },
+  {
+    "label": "fxQuoteRejection[265]",
+    "sourceIndex": 265,
+    "partitionID": 6,
+    "offset": 76951
+  },
+  {
+    "label": "fxQuoteRejection[274]",
+    "sourceIndex": 274,
+    "partitionID": 6,
+    "offset": 76960
+  },
+  {
+    "label": "fxQuoteRejection[280]",
+    "sourceIndex": 280,
+    "partitionID": 6,
+    "offset": 76966
+  },
+  {
+    "label": "fxQuoteRejection[297]",
+    "sourceIndex": 297,
+    "partitionID": 9,
+    "offset": 76560
+  },
+  {
+    "label": "fxQuoteRejection[391]",
+    "sourceIndex": 391,
+    "partitionID": 3,
+    "offset": 76695
+  },
+  {
+    "label": "fxQuoteRejection[413]",
+    "sourceIndex": 413,
+    "partitionID": 3,
+    "offset": 76717
+  },
+  {
+    "label": "fxQuoteRejection[415]",
+    "sourceIndex": 415,
+    "partitionID": 3,
+    "offset": 76719
+  },
+  {
+    "label": "fxQuoteRejection[436]",
+    "sourceIndex": 436,
+    "partitionID": 8,
+    "offset": 77658
+  }
+]
