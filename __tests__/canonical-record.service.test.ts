@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-import { isCanonicalRecord, isTransferRejection } from '../src/services/canonical-record.service';
+import { isCanonicalRecord, isFxQuoteRejection, isTransferRejection } from '../src/services/canonical-record.service';
 import type { AuditRecordBody } from '../src/interfaces/audit-record.interface';
 import classificationCases from './fixtures/curated/classification-cases.json';
 import transferRejections from './fixtures/curated/transfer-rejections.json';
+import fxQuoteRejections from './fixtures/curated/fxquote-rejections.json';
 import corridor01 from './fixtures/DRPP_Kafka_E2E_Pack/01_MWK_to_ZMW_PRIMARY/raw_messages.json';
 
 /**
@@ -29,6 +30,7 @@ const findRecord = (records: CaptureRecord[], operation: string | undefined, act
 
 const cases = classificationCases as unknown as CaptureRecord[];
 const rejections = transferRejections as unknown as CaptureRecord[];
+const fxRejections = fxQuoteRejections as unknown as CaptureRecord[];
 const corridor = corridor01 as unknown as CaptureRecord[];
 
 describe('isCanonicalRecord - every CANONICAL_ACTION_BY_OPERATION row (D1; engineering-rules.md §10.2)', () => {
@@ -140,5 +142,39 @@ describe('isTransferRejection - the payload shape-check (D1; plan.md §5)', () =
       metadata: { event: { action: 'egress' }, trace: { traceId: 'test', tags: {} } },
     };
     expect(isTransferRejection(hypothetical)).toBe(false);
+  });
+});
+
+describe('isFxQuoteRejection - recognised and counted distinctly from an ordinary skip (plan.md §5)', () => {
+  it('is true for every one of the 19 curated FX-quote-rejection records', () => {
+    expect(fxRejections).toHaveLength(19);
+    for (const record of fxRejections) {
+      expect(isFxQuoteRejection(record.value.payload)).toBe(true);
+    }
+  });
+
+  it("is false for a transfer rejection - same shape, but operation is present ('prepareTransfer'), so it is isTransferRejection's to catch, not this one's", () => {
+    for (const record of rejections) {
+      expect(isFxQuoteRejection(record.value.payload)).toBe(false);
+    }
+  });
+
+  it('is false for a normal FX-quote record (operation present, no rejection shape)', () => {
+    expect(isFxQuoteRejection(findRecord(cases, 'postFxQuotes', 'start'))).toBe(false);
+    expect(isFxQuoteRejection(findRecord(cases, 'putFxQuotesByID', 'start'))).toBe(false);
+  });
+
+  it('is false for a normal prepareTransfer request (operation present, no rejection shape either)', () => {
+    expect(isFxQuoteRejection(findRecord(cases, 'prepareTransfer', 'start'))).toBe(false);
+  });
+
+  it('is false when operation is absent but the rejection shape is not present either (the AND is real, not vacuous)', () => {
+    const hypothetical: AuditRecordBody = {
+      id: 'test',
+      type: 'audit',
+      content: { headers: {}, payload: { someOtherField: true } },
+      metadata: { event: { action: 'egress' }, trace: { traceId: 'test', tags: {} } },
+    };
+    expect(isFxQuoteRejection(hypothetical)).toBe(false);
   });
 });

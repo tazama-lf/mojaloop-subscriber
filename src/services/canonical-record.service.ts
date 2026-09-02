@@ -20,6 +20,15 @@ import type { AuditRecordBody, RecordAction } from '../interfaces/audit-record.i
  * story text, which this decision (D1) has already superseded
  * (plan.md §3.1's note on story corrections being the BA's lane, not
  * engineering's).
+ *
+ * **Call `isFxQuoteRejection` before `isCanonicalRecord`, not after.** An
+ * FX-quote rejection has no `operation` tag at all, so it always reads as
+ * "not canonical" to the table lookup below - correct as far as "do not
+ * forward" goes, but if a caller reaches that generic path first, this
+ * record becomes indistinguishable in logs/metrics from an ordinary
+ * discarded duplicate, which is exactly what plan.md §5 requires it not be.
+ * The POC's own `handleMessage` checks its equivalent first for the same
+ * reason (`logic.service.ts`).
  */
 
 /**
@@ -89,6 +98,30 @@ export const isTransferRejection = (record: AuditRecordBody): boolean => {
   const hasNormalTransferField = record.content.payload?.[NORMAL_TRANSFER_FIELD] !== undefined;
   return hasRejectionShape && !hasNormalTransferField;
 };
+
+/**
+ * Detects the FX-quote rejection shape (plan.md §5's "FX-quote rejection
+ * detection" item; cross-reference.md §2 F11, §8.4). The same
+ * `TxInfAndSts.StsRsnInf` shape `isTransferRejection` checks for above, but
+ * on a record that carries **no `operation` tag at all** - confirmed on
+ * every one of the 19 curated `fxquote-rejections.json` records, and
+ * structurally identical otherwise (`GrpHdr`/`TxInfAndSts.StsRsnInf` only,
+ * `isTransferRejection`'s `ilpPacket` check vacuously satisfied since no
+ * quote-family body ever carries one).
+ *
+ * Every confirmed occurrence dies before `postQuotes` ever fires - nothing
+ * was ever submitted for a `pain.001` to close out, so per
+ * cross-reference.md §8.4's recommended default this is never forwarded.
+ * (Whether an FX quote can fail *after* its `pain.001` is sent is still an
+ * open question for COMESA - plan.md §14 Q4 - but no observed record
+ * contradicts "nothing submitted yet".) What this predicate exists to fix
+ * is *visibility*: the caller must count and log this distinctly, never
+ * identically to the unremarkable non-canonical skip a bare table lookup
+ * would otherwise produce for the same record (see the module comment
+ * above on call order).
+ */
+export const isFxQuoteRejection = (record: AuditRecordBody): boolean =>
+  record.metadata.trace.tags.operation === undefined && isTransferRejection(record);
 
 /**
  * Step 4a-i (US-MLA-01 Method): is this the one record to act on for its
