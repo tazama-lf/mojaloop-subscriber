@@ -12,9 +12,9 @@ import type { EventEnvelope, EventType, MsgType } from '../interfaces/event-enve
  * no clock, no UUID generator, no I/O of any kind is reached for here.
  *
  * **D3's per-`eventType` scheme is what `id` follows** (`plan.md` §3.1,
- * §3.2) - a provisional default pending PPA's owners agreeing to it
- * (`continue - before phase 3.md` §3), never a leg-wide anchor. Kept
- * visibly provisional below, not silently built as settled.
+ * §3.2) - settled as Option A, agreed directly with PPA's owners, never a
+ * leg-wide anchor. Built against this as the recommended default while
+ * that conversation was still open; final now, not provisional.
  */
 
 /**
