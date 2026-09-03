@@ -45,6 +45,8 @@ We go one story at a time. A story is not started until the previous one is done
 
 `plan.md` is a living record, not a plan written once. A story with no §16 entry is not done.
 
+**Update the checklist itself as you go, not only at the end.** After roughly every 1-2 checklist bullets' worth of work within a story, go back to both the current phase's checklist in `plan.md` (the numbered phase section, e.g. §6 for Phase 3) and its own `continue - before <phase>.md` copy, and mark which bullets now have code behind them. This is a distinct, smaller update from steps 5-7 above: it tracks *what has been written*, not what has been tested, live-verified, or is ready to call done. Never let a checked box imply more than that without saying so — annotate each one with its real state (e.g. "built, not yet tested/live-verified") rather than checking it the way a fully-closed story's checklist is checked. The full `plan.md` §16 entry and the epic documents still wait for the story to actually close (steps 5-7); this rule exists so a mid-story reader — including a fresh session — sees accurate in-progress state in the one place they'd naturally look, instead of a checklist that still reads "nothing built yet" partway through.
+
 ## Epic and story documentation
 
 **Every piece of work under `EPICS/` produces the same two documents, at both levels: `executive-summary.md` and `file-register.md`.**

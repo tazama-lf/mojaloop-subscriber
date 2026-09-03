@@ -16,5 +16,5 @@
     "rootDir": "..",
     "outDir": "../build-tools"
   },
-  "include": ["./**/*.ts", "../src/interfaces/**/*.ts", "../src/interfaces/**/*.json"]
+  "include": ["./**/*.ts", "../src/interfaces/**/*.ts", "../src/interfaces/**/*.json", "../src/services/**/*.ts"]
 }

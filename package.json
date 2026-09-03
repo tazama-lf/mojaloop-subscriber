@@ -20,11 +20,14 @@
     "harness:up": "docker compose -f docker-compose.dev.yml up -d",
     "harness:down": "docker compose -f docker-compose.dev.yml down",
     "certs:generate": "bash tools/ppa-stub/scripts/generate-certs.sh",
+    "keys:generate": "ts-node --project tools/tsconfig.json tools/dfsp-keys/generate-keys.ts",
     "feeder": "ts-node --project tools/tsconfig.json -r dotenv/config tools/capture-feeder/index.ts",
     "ppa-stub": "ts-node --project tools/tsconfig.json -r dotenv/config tools/ppa-stub/index.ts",
     "scenario": "ts-node --project tools/tsconfig.json -r dotenv/config tools/scenario-library/run.ts",
     "golden": "ts-node --project tools/tsconfig.json -r dotenv/config tools/golden/run-golden.ts",
-    "golden:record": "ts-node --project tools/tsconfig.json -r dotenv/config tools/golden/run-golden.ts --record"
+    "golden:record": "ts-node --project tools/tsconfig.json -r dotenv/config tools/golden/run-golden.ts --record",
+    "golden:ingestion": "ts-node --project tools/tsconfig.json -r dotenv/config tools/golden/run-ingestion-golden.ts",
+    "golden:ingestion:record": "ts-node --project tools/tsconfig.json -r dotenv/config tools/golden/run-ingestion-golden.ts --record"
   },
   "author": "Paysys Labs",
   "license": "Apache-2.0",

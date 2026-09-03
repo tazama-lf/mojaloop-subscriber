@@ -4,6 +4,7 @@ import type { FastifyInstance } from 'fastify';
 import { createHttpServer } from './clients/fastify.client';
 import { KafkaClient } from './clients/kafka.client';
 import { LoggerService } from './clients/logger.client';
+import { FilePublicKeyStoreClient } from './clients/public-key-store.client';
 import type { Configuration } from './interfaces/config.interface';
 import type { KafkaConnection } from './interfaces/kafka.interface';
 import type { Logger } from './interfaces/logger.interface';
@@ -33,18 +34,25 @@ interface Service {
   logger: Logger;
   server: FastifyInstance;
   kafka?: KafkaConnection;
+  keyStore: FilePublicKeyStoreClient;
 }
 
 const build = (): Service => {
   const config = loadConfiguration();
   const logger = new LoggerService(config.functionName, config.logLevel, config.logPretty);
   const kafka = config.kafka.enabled ? new KafkaClient(config.kafka, logger) : undefined;
+  // US-MLA-05: built once here, at the composition root, and injected -
+  // never a module-level singleton (engineering-rules.md §2.1). Loads
+  // eagerly (its constructor reads the directory synchronously) so a
+  // missing/unreadable key directory is visible in the readiness-adjacent
+  // logs from the first record, not discovered on the first signature check.
+  const keyStore = new FilePublicKeyStoreClient(config.jws.publicKeyDir, logger);
 
   const health = createHealthProvider(config.functionName, () =>
     resolveKafkaReadiness(config.kafka.enabled, kafka?.isConnected() ?? false),
   );
 
-  return { config, logger, server: createHttpServer(health), kafka };
+  return { config, logger, server: createHttpServer(health), kafka, keyStore };
 };
 
 /**
@@ -70,7 +78,7 @@ const connectKafka = async (service: Service): Promise<void> => {
   try {
     await service.kafka.connect();
     await service.kafka.subscribe();
-    await service.kafka.run(createIngestionHandler(service.kafka, service.logger));
+    await service.kafka.run(createIngestionHandler(service.kafka, service.logger, service.keyStore));
   } catch (err) {
     service.logger.error('Kafka consumer failed to connect/subscribe/run at startup', err, 'start');
   }
@@ -92,6 +100,7 @@ const shutdown = async (service: Service, signal: string): Promise<void> => {
   service.logger.log(`Received ${signal}, shutting down`, 'shutdown');
   try {
     await service.kafka?.disconnect();
+    service.keyStore.close();
     await service.server.close();
   } catch (err) {
     service.logger.error('Error during shutdown', err, 'shutdown');

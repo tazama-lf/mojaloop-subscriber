@@ -119,6 +119,11 @@ const loadPpa = (env: Environment): Configuration['ppa'] => ({
   reprobeIntervalMs: readNumber(env, 'PPA_REPROBE_INTERVAL_MS', DEFAULT_PPA_REPROBE_INTERVAL_MS),
 });
 
+/** US-MLA-05: no default that silently points at a real secret path - `tools/dfsp-keys/store` is this repo's own local-harness directory, not a production location. */
+const loadJws = (env: Environment): Configuration['jws'] => ({
+  publicKeyDir: readString(env, 'JWS_PUBLIC_KEY_DIR', 'tools/dfsp-keys/store'),
+});
+
 export const loadConfiguration = (env: Environment = process.env): Configuration => ({
   functionName: readString(env, 'FUNCTION_NAME', 'cch-mla'),
   nodeEnv: readString(env, 'NODE_ENV', 'dev'),
@@ -128,4 +133,5 @@ export const loadConfiguration = (env: Environment = process.env): Configuration
   logPretty: readBoolean(env, 'LOG_PRETTY', false),
   kafka: loadKafka(env),
   ppa: loadPpa(env),
+  jws: loadJws(env),
 });

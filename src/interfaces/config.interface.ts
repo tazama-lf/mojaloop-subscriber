@@ -33,6 +33,17 @@ export interface PpaConfig {
   reprobeIntervalMs: number;
 }
 
+/**
+ * US-MLA-05's "configurable key store" (core-knowledge.md §3.3). A directory
+ * of `<dfspId>.pem` files, watched for changes so adding a key never
+ * requires a restart (`public-key-store.client.ts`). Real DFSP keys are
+ * blocked pending COMESA (`plan.md` §13.1/§14 Q1); local work populates this
+ * directory via `npm run keys:generate` (`tools/dfsp-keys`).
+ */
+export interface JwsConfig {
+  publicKeyDir: string;
+}
+
 export interface Configuration {
   functionName: string;
   nodeEnv: string;
@@ -42,4 +53,5 @@ export interface Configuration {
   logPretty: boolean;
   kafka: KafkaConfig;
   ppa: PpaConfig;
+  jws: JwsConfig;
 }

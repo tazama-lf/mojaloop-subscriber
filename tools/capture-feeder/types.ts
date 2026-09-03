@@ -53,5 +53,7 @@ export interface CliOptions {
   dropOperations: string[];
   corruptIndices: number[];
   stripSignatureIndices: number[];
+  resignIndices: number[];
+  tamperBodyIndices: number[];
   loop: boolean;
 }

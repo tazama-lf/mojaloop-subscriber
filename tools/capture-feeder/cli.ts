@@ -47,6 +47,8 @@ export function parseCliArgs(argv: string[]): CliOptions {
     dropOperations: [],
     corruptIndices: [],
     stripSignatureIndices: [],
+    resignIndices: [],
+    tamperBodyIndices: [],
     loop: false,
   };
 
@@ -84,6 +86,8 @@ export function parseCliArgs(argv: string[]): CliOptions {
     '--drop': (f) => options.dropOperations.push(next(f)),
     '--corrupt': (f) => options.corruptIndices.push(...parseIndexList(next(f))),
     '--strip-signature': (f) => options.stripSignatureIndices.push(...parseIndexList(next(f))),
+    '--resign': (f) => options.resignIndices.push(...parseIndexList(next(f))),
+    '--tamper-body': (f) => options.tamperBodyIndices.push(...parseIndexList(next(f))),
     '--loop': () => {
       options.loop = true;
     },

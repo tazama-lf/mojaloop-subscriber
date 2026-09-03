@@ -9,18 +9,25 @@ export interface FeedItem {
   corrupt: boolean;
   /** `true` -> drop `content.headers['fspiop-signature']` before emitting. */
   stripSignature: boolean;
+  /** `true` -> re-sign against a locally generated keypair (`resign.ts`, `tools/dfsp-keys`) - US-MLA-05's own "verify against a locally re-signed fixture" instruction (`plan.md` §6). */
+  resign: boolean;
+  /** `true` -> mutate the body after signing, so a genuine signature check fails against it (`resign.ts`). Meaningful combined with `resign`; a no-op on verification either way if the record has no real signature to begin with. */
+  tamperBody: boolean;
 }
 
 /**
- * Applies `--drop`, `--duplicate`, `--corrupt` and `--strip-signature` to the
- * loaded record list. Indices are positions in the list **after** `--only`
- * filtering and **before** `--drop` - i.e. the same indices the operator sees
- * printed by `index.ts` before any transformation runs, matching the
+ * Applies `--drop`, `--duplicate`, `--corrupt`, `--strip-signature`,
+ * `--resign` and `--tamper-body` to the loaded record list. Indices are
+ * positions in the list **after** `--only` filtering and **before**
+ * `--drop` - i.e. the same indices the operator sees printed by `index.ts`
+ * before any transformation runs, matching the
  * `DRPP_Kafka_E2E_Pack/README.md` convention of indexing the untouched array.
  */
 export function applyScenarios(records: CaptureRecord[], options: CliOptions): FeedItem[] {
   const corruptSet = new Set(options.corruptIndices);
   const stripSet = new Set(options.stripSignatureIndices);
+  const resignSet = new Set(options.resignIndices);
+  const tamperBodySet = new Set(options.tamperBodyIndices);
   const duplicateSet = new Set(options.duplicateIndices);
   const dropSet = new Set(options.dropOperations);
 
@@ -35,6 +42,8 @@ export function applyScenarios(records: CaptureRecord[], options: CliOptions): F
       record,
       corrupt: corruptSet.has(index),
       stripSignature: stripSet.has(index),
+      resign: resignSet.has(index),
+      tamperBody: tamperBodySet.has(index),
     };
     items.push(item);
     // Duplicate is a copy of the (possibly corrupt/stripped) item, re-emitted
