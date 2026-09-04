@@ -53,6 +53,14 @@ describe('loadConfiguration', () => {
       });
     });
 
+    it('defaults the JWS public key directory to the local harness path', () => {
+      expect(loadConfiguration({}).jws).toEqual({ publicKeyDir: 'tools/dfsp-keys/store' });
+    });
+
+    it('defaults the PII secret path to the local harness path, never a production location', () => {
+      expect(loadConfiguration({}).pii).toEqual({ secretPath: 'tools/pii-secret/generated/local.secret' });
+    });
+
     it('reads from process.env when no environment is supplied', () => {
       expect(loadConfiguration().functionName).toBeDefined();
     });
@@ -75,6 +83,8 @@ describe('loadConfiguration', () => {
         PPA_MAX_RETRIES: '5',
         PPA_RETRY_BASE_MS: '250',
         PPA_REPROBE_INTERVAL_MS: '30000',
+        JWS_PUBLIC_KEY_DIR: '/mnt/dfsp-keys',
+        PII_SECRET_PATH: '/mnt/secrets/pii.key',
       });
 
       expect(config.functionName).toBe('mla-one');
@@ -90,6 +100,8 @@ describe('loadConfiguration', () => {
       expect(config.ppa.maxRetries).toBe(5);
       expect(config.ppa.retryBaseMs).toBe(250);
       expect(config.ppa.reprobeIntervalMs).toBe(30_000);
+      expect(config.jws.publicKeyDir).toBe('/mnt/dfsp-keys');
+      expect(config.pii.secretPath).toBe('/mnt/secrets/pii.key');
     });
 
     it('treats an empty or whitespace-only value as unset', () => {

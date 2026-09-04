@@ -44,6 +44,19 @@ export interface JwsConfig {
   publicKeyDir: string;
 }
 
+/**
+ * US-PII-02's "loaded once, when the service starts, from a securely mounted
+ * location" (core-knowledge.md §4.2). One file, not a watched directory —
+ * see `pii-secret.client.ts`'s class comment for why this deliberately does
+ * not mirror `JwsConfig`'s hot-reload behaviour. The real value is a
+ * production secret whose ownership and rotation strategy are both still
+ * open (`plan.md` §7.1 #2, #4); local work populates this path via
+ * `npm run pii-secret:generate` (`tools/pii-secret`).
+ */
+export interface PiiConfig {
+  secretPath: string;
+}
+
 export interface Configuration {
   functionName: string;
   nodeEnv: string;
@@ -54,4 +67,5 @@ export interface Configuration {
   kafka: KafkaConfig;
   ppa: PpaConfig;
   jws: JwsConfig;
+  pii: PiiConfig;
 }

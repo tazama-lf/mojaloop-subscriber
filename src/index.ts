@@ -4,12 +4,13 @@ import type { FastifyInstance } from 'fastify';
 import { createHttpServer } from './clients/fastify.client';
 import { KafkaClient } from './clients/kafka.client';
 import { LoggerService } from './clients/logger.client';
+import { FilePiiSecretClient } from './clients/pii-secret.client';
 import { FilePublicKeyStoreClient } from './clients/public-key-store.client';
 import type { Configuration } from './interfaces/config.interface';
 import type { KafkaConnection } from './interfaces/kafka.interface';
 import type { Logger } from './interfaces/logger.interface';
 import { loadConfiguration } from './services/config.service';
-import { createHealthProvider, resolveKafkaReadiness } from './services/health.service';
+import { createHealthProvider, resolveKafkaReadiness, resolvePiiSecretReadiness } from './services/health.service';
 import { createIngestionHandler } from './services/ingestion-consumer.service';
 
 /**
@@ -35,6 +36,7 @@ interface Service {
   server: FastifyInstance;
   kafka?: KafkaConnection;
   keyStore: FilePublicKeyStoreClient;
+  secretStore: FilePiiSecretClient;
 }
 
 const build = (): Service => {
@@ -47,12 +49,19 @@ const build = (): Service => {
   // missing/unreadable key directory is visible in the readiness-adjacent
   // logs from the first record, not discovered on the first signature check.
   const keyStore = new FilePublicKeyStoreClient(config.jws.publicKeyDir, logger);
+  // US-PII-02: same composition-root discipline as `keyStore` above - built
+  // once, injected, loads eagerly so a missing/unreadable secret is visible
+  // in `/health/ready` from the first probe, not discovered on the first
+  // QUOTE/FXQUOTE record.
+  const secretStore = new FilePiiSecretClient(config.pii.secretPath, logger);
 
-  const health = createHealthProvider(config.functionName, () =>
-    resolveKafkaReadiness(config.kafka.enabled, kafka?.isConnected() ?? false),
+  const health = createHealthProvider(
+    config.functionName,
+    () => resolveKafkaReadiness(config.kafka.enabled, kafka?.isConnected() ?? false),
+    () => resolvePiiSecretReadiness(secretStore.getSecret().outcome === 'available'),
   );
 
-  return { config, logger, server: createHttpServer(health), kafka, keyStore };
+  return { config, logger, server: createHttpServer(health), kafka, keyStore, secretStore };
 };
 
 /**
@@ -78,7 +87,7 @@ const connectKafka = async (service: Service): Promise<void> => {
   try {
     await service.kafka.connect();
     await service.kafka.subscribe();
-    await service.kafka.run(createIngestionHandler(service.kafka, service.logger, service.keyStore));
+    await service.kafka.run(createIngestionHandler(service.kafka, service.logger, service.keyStore, service.secretStore));
   } catch (err) {
     service.logger.error('Kafka consumer failed to connect/subscribe/run at startup', err, 'start');
   }

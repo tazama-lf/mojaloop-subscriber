@@ -124,6 +124,11 @@ const loadJws = (env: Environment): Configuration['jws'] => ({
   publicKeyDir: readString(env, 'JWS_PUBLIC_KEY_DIR', 'tools/dfsp-keys/store'),
 });
 
+/** US-PII-02: no default that silently points at a real production secret - `tools/pii-secret/generated/local.secret` is this repo's own local-harness file, not a production location. */
+const loadPii = (env: Environment): Configuration['pii'] => ({
+  secretPath: readString(env, 'PII_SECRET_PATH', 'tools/pii-secret/generated/local.secret'),
+});
+
 export const loadConfiguration = (env: Environment = process.env): Configuration => ({
   functionName: readString(env, 'FUNCTION_NAME', 'cch-mla'),
   nodeEnv: readString(env, 'NODE_ENV', 'dev'),
@@ -134,4 +139,5 @@ export const loadConfiguration = (env: Environment = process.env): Configuration
   kafka: loadKafka(env),
   ppa: loadPpa(env),
   jws: loadJws(env),
+  pii: loadPii(env),
 });

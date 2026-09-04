@@ -70,6 +70,15 @@ Both are written **as the work closes, from the session that did it** — not re
 
 **Claude never commits.** The user commits, always — this is not delegable back to a session under time pressure. Claude's job in this repository is implementation only: docs and code, staged in the working tree, described accurately in the session, and left there. Do not run `git commit`, `git push`, or anything else that changes repository history, regardless of how small or how clearly the change follows from an already-agreed plan.
 
+## External decisions — build anyway, but never bury them
+
+A recurring shape in this project: a question surfaces that is not engineering's to answer — a CCH call, CCH Legal, COMESA, a named business owner — but the code it touches can still be built. Two different bars apply, and conflating them is the mistake to avoid:
+
+- **Can the mechanism be built and live-verified?** Usually yes, even with the decision open. Build against a stated, reversible default — a config flag, not a hardcoded choice — the same way Phase 3 built against its own recommended default for D3, and Phase 4 builds fail-closed by default while CCH's PII fail-mode answer is pending.
+- **Can the phase/story be called done** (the `plan.md` §16 definition, the epic docs)? Not if the open decision changes what "done" can honestly claim — see [`plan.md`](../docs/docs%20-%20MLA/plan.md) §7.1/§7.2 for the worked example. Record the work as "built and verified against the recommended default, decision pending X," never as silently complete and never as the decision silently resolved one way.
+
+**Surface every one of these to the user as they're found — do not resolve them quietly and keep going.** The moment a decision turns out not to be engineering's to make, say so explicitly, in the session, right then: name the decision, who it belongs to, whether it blocks starting/continuing the build or only blocks formally closing it, and the recommended default being built against in the meantime. This applies equally whether the decision was already on record (the PII fail-mode) or is newly discovered mid-implementation — flag it either way, rather than letting it pass unremarked because the build itself isn't blocked.
+
 ## The indexing rule
 
 **Every document added to `docs/docs - MLA` (the top-level `mojaloop/docs/docs - MLA`, not anything under `cch-mla/`) must be registered in `strategy.md` §2 in the same commit that creates it — never later.**

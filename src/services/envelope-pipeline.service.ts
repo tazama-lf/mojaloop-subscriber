@@ -3,41 +3,58 @@ import { buildEnvelope } from './envelope-builder.service';
 import { validateEnvelopeSchema } from './envelope-schema-validator.service';
 import { processRecord, type SkipReason } from './ingestion.service';
 import { verifyJws } from './jws-verification.service';
+import { tokenizeBody } from './tokenization.service';
 import type { EventEnvelope } from '../interfaces/event-envelope.interface';
 import type { PublicKeyStore } from '../interfaces/jws.interface';
+import type { PiiSecretStore } from '../interfaces/pii.interface';
 
 /**
- * Phase 3's own per-record decision, composed on top of Phase 2's
+ * Phase 3/4's own per-record decision, composed on top of Phase 2's
  * `processRecord` rather than inside it - `ingestion.service.ts`'s module
  * comment is explicit that `processRecord` "stops exactly where Phase 2
  * stops" so it stays untouched here. This is the pipeline's steps 5-7
- * (core-knowledge.md §3.2): **JWS validation before envelope construction**,
- * matching the diagram's own ordering (step 5 precedes step 7 - step 6,
- * PII tokenization, is Phase 4's and does not exist yet, so nothing sits
- * between them today).
+ * (core-knowledge.md §3.2): **JWS validation, then PII tokenization, then
+ * envelope construction** - matching the diagram's own ordering exactly.
  *
  * ```
- * processRecord (Phase 2) ──▶ VALIDATE JWS ──▶ build envelope ──▶ schema check ──▶ forwarded
+ * processRecord (Phase 2) ──▶ VALIDATE JWS ──▶ TOKENIZE PII ──▶ build envelope ──▶ schema check ──▶ forwarded
  * ```
+ *
+ * **N3 / core-knowledge.md §3.2: tokenization runs strictly after `verifyJws`
+ * succeeds and strictly before `buildEnvelope` is called - never reordered.**
+ * `verifyJws` below is given `body` exactly as `processRecord` produced it;
+ * `tokenizeBody` is never reached at all unless that check already passed,
+ * and its output - never the original `body` - is what `buildEnvelope`
+ * receives. Moving the `tokenizeBody` call ahead of `verifyJws` would feed
+ * `verifyJws` an already-tokenized payload, which a genuine DFSP signature
+ * (computed over the real, untokenized bytes) can never match -
+ * `envelope-pipeline.service.test.ts`'s ordering test proves exactly this.
  *
  * `correlationId` and `timestamp` are supplied by the caller, not generated
  * here, so this function stays pure and every other step (`verifyJws`,
- * `buildEnvelope`, `validateEnvelopeSchema`) is a pure function taking data
- * and returning data (engineering-rules.md §3, §5) - only `keyStore` is a
- * port reaching outside the process, and even that is a synchronous,
- * in-memory lookup (`public-key-store.client.ts`), never awaited here.
+ * `tokenizeBody`, `buildEnvelope`, `validateEnvelopeSchema`) is a pure
+ * function taking data and returning data (engineering-rules.md §3, §5) -
+ * only `keyStore` and `secretStore` are ports reaching outside the process,
+ * and both are synchronous, in-memory lookups (`public-key-store.client.ts`,
+ * `pii-secret.client.ts`), never awaited here.
  */
 
 /**
- * Extends Phase 2's five-reason `SkipReason` with the four new ways Phase 3
- * itself can decline to forward a record. Kept as a distinct exported union
+ * Extends Phase 2's five-reason `SkipReason` with the five new ways Phase
+ * 3/4 can decline to forward a record. Kept as a distinct exported union
  * rather than folded into `SkipReason` - `ingestion.service.ts`'s own
  * comment is explicit that its five reasons are "five, and only five" for
  * *that* phase's scope; this phase adds to the list at its own layer instead
  * of rewriting a contract Phase 2's own tests already pin.
  */
 export type EnvelopeSkipReason =
-  SkipReason | 'missing-signature' | 'invalid-signature' | 'key-source-unavailable' | 'incomplete-envelope' | 'invalid-envelope-schema';
+  | SkipReason
+  | 'missing-signature'
+  | 'invalid-signature'
+  | 'key-source-unavailable'
+  | 'pii-secret-unavailable'
+  | 'incomplete-envelope'
+  | 'invalid-envelope-schema';
 
 export type EnvelopePipelineOutcome =
   | { readonly outcome: 'forwarded'; readonly envelope: EventEnvelope }
@@ -45,6 +62,7 @@ export type EnvelopePipelineOutcome =
 
 export interface EnvelopePipelineDeps {
   readonly keyStore: PublicKeyStore;
+  readonly secretStore: PiiSecretStore;
   readonly correlationId: string;
   readonly timestamp: string;
 }
@@ -71,7 +89,18 @@ export const buildEnvelopeFromKafkaValue = (value: string | null, deps: Envelope
     return { outcome: 'skipped', reason: 'invalid-signature', detail: verification.reason };
   }
 
-  const built = buildEnvelope({ record, eventType, body, correlationId: deps.correlationId, timestamp: deps.timestamp });
+  // core-knowledge.md §3.2 step 6, reached only once step 5 (above) has
+  // already succeeded (N3). Fail-closed by default (`plan.md` §7.1 #1,
+  // §7.2): a secret unavailable at this point skips the event rather than
+  // forwarding it with raw PII - CCH's fail-mode decision, whichever way it
+  // lands, is a change to this branch alone, not to anything above or below
+  // it.
+  const tokenized = tokenizeBody(body, eventType, deps.secretStore);
+  if (tokenized.outcome === 'secret-unavailable') {
+    return { outcome: 'skipped', reason: 'pii-secret-unavailable', detail: tokenized.reason };
+  }
+
+  const built = buildEnvelope({ record, eventType, body: tokenized.body, correlationId: deps.correlationId, timestamp: deps.timestamp });
   if (built.outcome === 'incomplete') {
     return { outcome: 'skipped', reason: 'incomplete-envelope', detail: built.detail };
   }

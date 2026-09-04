@@ -4,6 +4,7 @@ import { buildEnvelopeFromKafkaValue, type EnvelopePipelineOutcome } from './env
 import type { ConsumedMessage, KafkaConnection, MessageHandler } from '../interfaces/kafka.interface';
 import type { PublicKeyStore } from '../interfaces/jws.interface';
 import type { Logger } from '../interfaces/logger.interface';
+import type { PiiSecretStore } from '../interfaces/pii.interface';
 
 /**
  * Wires Phase 3's per-record decision (`buildEnvelopeFromKafkaValue`,
@@ -34,10 +35,10 @@ import type { Logger } from '../interfaces/logger.interface';
  * alert.
  */
 export const createIngestionHandler =
-  (kafka: Pick<KafkaConnection, 'advance'>, logger: Logger, keyStore: PublicKeyStore): MessageHandler =>
+  (kafka: Pick<KafkaConnection, 'advance'>, logger: Logger, keyStore: PublicKeyStore, secretStore: PiiSecretStore): MessageHandler =>
   async (message: ConsumedMessage): Promise<void> => {
     try {
-      logOutcome(message, logger, keyStore);
+      logOutcome(message, logger, keyStore, secretStore);
       await kafka.advance(message.partition, message.offset);
     } catch (err) {
       // The port's own contract (`kafka.interface.ts`): onMessage must
@@ -52,12 +53,22 @@ export const createIngestionHandler =
 
 type SkippedOutcome = Extract<EnvelopePipelineOutcome, { outcome: 'skipped' }>;
 
-/** Phase 2's own five reasons (`ingestion.service.ts`) - unchanged from before this story. */
+/**
+ * Phase 2's own five reasons (`ingestion.service.ts`) - unchanged from
+ * before this story. `outcome.detail` is interpolated directly below, with
+ * no `?? 'fallback'`: `EnvelopePipelineOutcome`'s `detail` field is optional
+ * at the *type* level (shared across every skip reason), but `'unreadable'`
+ * specifically always supplies one - both of `processRecord`'s own
+ * construction sites (`ingestion.service.ts`) set `detail` unconditionally.
+ * A fallback for a case that cannot occur is dead code
+ * (engineering-rules.md §5) - the same finding this story's own
+ * `pii-secret.client.ts` and `tokenization.service.ts` already act on.
+ */
 const logIngestionSkip = (outcome: SkippedOutcome, at: string, logger: Logger): void => {
   switch (outcome.reason) {
     case 'unreadable':
       // "log, alert" (plan.md §5) - see the module comment on why this is error-level, not a wired alert.
-      logger.error(`Unreadable record at ${at}: ${outcome.detail ?? 'unknown reason'}`, undefined, 'ingestion');
+      logger.error(`Unreadable record at ${at}: ${outcome.detail}`, undefined, 'ingestion');
       return;
     case 'fx-quote-rejected':
       // Must not read identically to the debug-level structural skips below (plan.md §5).
@@ -74,7 +85,17 @@ const logIngestionSkip = (outcome: SkippedOutcome, at: string, logger: Logger): 
   }
 };
 
-/** Phase 3's own four reasons (`envelope-pipeline.service.ts`) - new in this story. */
+/**
+ * Phase 3/4's own five reasons (`envelope-pipeline.service.ts`) -
+ * `pii-secret-unavailable` new in this story. As above, `detail` is
+ * interpolated with no `?? 'fallback'`: every construction site in
+ * `envelope-pipeline.service.ts` for the five reasons handled below
+ * (`verification.reason`, `tokenized.reason`, `built.detail`,
+ * `JSON.stringify(schemaResult.errors)`) supplies a required `string`, never
+ * `undefined` - a fallback for a case none of them can produce is dead code
+ * (engineering-rules.md §5), the same finding `logIngestionSkip` above acts
+ * on.
+ */
 const logEnvelopeSkip = (outcome: SkippedOutcome, at: string, logger: Logger): void => {
   switch (outcome.reason) {
     case 'missing-signature':
@@ -89,7 +110,7 @@ const logEnvelopeSkip = (outcome: SkippedOutcome, at: string, logger: Logger): v
       // distinguished from each other in the alert, only from a
       // key-source outage (below), which is the one distinction this
       // story requires.
-      logger.error(`SECURITY: invalid FSPIOP-Signature at ${at}: ${outcome.detail ?? 'unknown reason'}`, undefined, 'ingestion');
+      logger.error(`SECURITY: invalid FSPIOP-Signature at ${at}: ${outcome.detail}`, undefined, 'ingestion');
       return;
     case 'key-source-unavailable':
       // Deliberately NOT logged as a security event: this is an
@@ -97,24 +118,36 @@ const logEnvelopeSkip = (outcome: SkippedOutcome, at: string, logger: Logger): v
       // Conflating the two is exactly the failure mode US-MLA-05 names -
       // an outage silently manifesting as "every event has an invalid
       // signature."
-      logger.error(`Public-key store unavailable at ${at}: ${outcome.detail ?? 'unknown reason'}`, undefined, 'ingestion');
+      logger.error(`Public-key store unavailable at ${at}: ${outcome.detail}`, undefined, 'ingestion');
+      return;
+    case 'pii-secret-unavailable':
+      // Deliberately NOT logged as a security event, same reasoning as
+      // key-source-unavailable above: an unloaded secret is an
+      // infrastructure fault, not evidence of a forged event. This line is
+      // the interim form of the tokenization-failure-rate metric
+      // core-knowledge.md §4.3 requires - Phase 6 gives it a real one. Build
+      // fails closed by default (`plan.md` §7.1 #1): an event landing here
+      // was skipped, never forwarded with raw PII, so this counts blocked
+      // events, not leaked ones.
+      logger.error(`PII secret store unavailable at ${at}: ${outcome.detail}`, undefined, 'ingestion');
       return;
     case 'incomplete-envelope':
-      logger.error(`Incomplete envelope at ${at}: ${outcome.detail ?? 'unknown reason'}`, undefined, 'ingestion');
+      logger.error(`Incomplete envelope at ${at}: ${outcome.detail}`, undefined, 'ingestion');
       return;
     default:
       // 'invalid-envelope-schema' - not expected to ever fire; see
       // envelope-pipeline.service.ts's own comment on why this check is
       // defensive, not load-bearing.
-      logger.error(`Envelope failed schema validation at ${at}: ${outcome.detail ?? 'unknown reason'}`, undefined, 'ingestion');
+      logger.error(`Envelope failed schema validation at ${at}: ${outcome.detail}`, undefined, 'ingestion');
   }
 };
 
 const PHASE_2_SKIP_REASONS: ReadonlySet<string> = new Set(['unreadable', 'fx-quote-rejected', 'unclassifiable', 'egress', 'party-lookup']);
 
-const logOutcome = (message: ConsumedMessage, logger: Logger, keyStore: PublicKeyStore): void => {
+const logOutcome = (message: ConsumedMessage, logger: Logger, keyStore: PublicKeyStore, secretStore: PiiSecretStore): void => {
   const outcome = buildEnvelopeFromKafkaValue(message.value, {
     keyStore,
+    secretStore,
     correlationId: randomUUID(),
     timestamp: new Date().toISOString(),
   });

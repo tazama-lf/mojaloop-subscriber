@@ -3,8 +3,10 @@ import { generateKeyPairSync, sign as cryptoSign } from 'node:crypto';
 import { buildEnvelopeFromKafkaValue } from '../src/services/envelope-pipeline.service';
 import * as envelopeSchemaValidatorService from '../src/services/envelope-schema-validator.service';
 import { selectPayload } from '../src/services/payload-selection.service';
+import { TOKEN_PREFIX } from '../src/services/tokenization.service';
 import type { AuditRecordBody } from '../src/interfaces/audit-record.interface';
 import type { PublicKeyStore } from '../src/interfaces/jws.interface';
+import type { PiiSecretStore } from '../src/interfaces/pii.interface';
 import classificationCases from './fixtures/curated/classification-cases.json';
 import fxQuoteRejections from './fixtures/curated/fxquote-rejections.json';
 
@@ -68,9 +70,29 @@ const buildKeyStore = (keys: Record<string, string>): PublicKeyStore => ({
   getKey: (dfspId) => (dfspId in keys ? { outcome: 'found', publicKeyPem: keys[dfspId] as string } : { outcome: 'not-found' }),
 });
 
-const baseDeps = (keyStore: PublicKeyStore) => ({ keyStore, correlationId: 'test-correlation-id', timestamp: '2026-01-01T00:00:00.000Z' });
+const PII_SECRET = Buffer.from('test-pii-secret');
+/**
+ * `secret` is deliberately a required parameter, not a defaulted one - a
+ * default of `= PII_SECRET` here would silently substitute the real secret
+ * whenever a caller passes `buildSecretStore(undefined)` to build the
+ * *unavailable* case, since a JS default parameter fires on an explicit
+ * `undefined` argument exactly as it does on an omitted one. Caught by this
+ * file's own "unavailable PII secret" test actually forwarding an envelope
+ * instead of skipping, the first time this was written with a default.
+ */
+const buildSecretStore = (secret: Buffer | undefined): PiiSecretStore => ({
+  getSecret: () =>
+    secret === undefined ? { outcome: 'unavailable', reason: 'test: secret not configured' } : { outcome: 'available', secret },
+});
 
-describe('buildEnvelopeFromKafkaValue - the composed Phase 2 + Phase 3 decision', () => {
+const baseDeps = (keyStore: PublicKeyStore, secretStore: PiiSecretStore = buildSecretStore(PII_SECRET)) => ({
+  keyStore,
+  secretStore,
+  correlationId: 'test-correlation-id',
+  timestamp: '2026-01-01T00:00:00.000Z',
+});
+
+describe('buildEnvelopeFromKafkaValue - the composed Phase 2 + Phase 3 + Phase 4 decision', () => {
   it('a genuinely valid record forwards a schema-valid envelope (the full happy path, no stage mocked)', () => {
     const { publicKeyPem, privateKeyPem } = generateKeypair();
     const record = withGenuineSignature(findRecord(cases, 'postQuotes', 'start'), 'test-dfsp', privateKeyPem);
@@ -81,6 +103,93 @@ describe('buildEnvelopeFromKafkaValue - the composed Phase 2 + Phase 3 decision'
     if (result.outcome !== 'forwarded') throw new Error('unreachable');
     expect(result.envelope.eventType).toBe('QUOTE');
     expect(result.envelope.correlationId).toBe('test-correlation-id');
+  });
+
+  /**
+   * **The ordering proof (core-knowledge.md §3.2 step 5 before step 6; N3;
+   * `continue - before phase 4.md` §4's checklist item).** The signature
+   * here is computed over the record's real, untokenized body
+   * (`signFspiopHeader` above, exactly as a genuine DFSP would sign it).
+   * If tokenization ever ran *before* signature verification, `verifyJws`
+   * would be checking that signature against an already-tokenized body -
+   * different bytes than what was actually signed - and verification would
+   * fail every time. This test passing at all is only possible because
+   * `verifyJws` saw the original bytes; the envelope carrying tokenized
+   * fields on top of that proves tokenization *also* ran, strictly
+   * afterward. A reordering of the two calls in
+   * `envelope-pipeline.service.ts` breaks this test - it does not merely
+   * fail to cover the new behaviour.
+   */
+  it('a genuinely signed record still verifies AND ends up with tokenized party-identity fields - proof that tokenization runs strictly after signature validation, not before', () => {
+    const { publicKeyPem, privateKeyPem } = generateKeypair();
+    const record = withGenuineSignature(findRecord(cases, 'postQuotes', 'start'), 'test-dfsp', privateKeyPem);
+    const originalBody = selectPayload(record) as Record<string, unknown>;
+    const originalPayer = originalBody.payer as Record<string, unknown>;
+    const originalPartyIdentifier = (originalPayer.partyIdInfo as Record<string, unknown>).partyIdentifier;
+
+    const result = buildEnvelopeFromKafkaValue(JSON.stringify(record), baseDeps(buildKeyStore({ 'test-dfsp': publicKeyPem })));
+
+    expect(result.outcome).toBe('forwarded');
+    if (result.outcome !== 'forwarded') throw new Error('unreachable');
+    const payer = result.envelope.body.payer as Record<string, unknown>;
+    const payee = result.envelope.body.payee as Record<string, unknown>;
+    expect((payer.partyIdInfo as Record<string, unknown>).partyIdentifier).toMatch(new RegExp(`^${TOKEN_PREFIX}`));
+    expect((payer.partyIdInfo as Record<string, unknown>).partyIdentifier).not.toBe(originalPartyIdentifier);
+    expect((payee.partyIdInfo as Record<string, unknown>).partyIdentifier).toMatch(new RegExp(`^${TOKEN_PREFIX}`));
+    expect((payer.personalInfo as Record<string, unknown>).complexName).toMatch(new RegExp(`^${TOKEN_PREFIX}`));
+    // The transaction amount reached the envelope in clear, untouched by tokenization.
+    expect(result.envelope.body.amount).toEqual(originalBody.amount);
+  });
+
+  /**
+   * **The reordering-would-break-this half of the proof.** A broken secret
+   * store that throws if consulted, paired with a *bad* signature: if
+   * `tokenizeBody` were ever moved ahead of `verifyJws`, this test would
+   * throw instead of returning `invalid-signature`, because tokenization
+   * would be attempted on an event whose signature was never actually
+   * checked. The correct ordering means the secret store is never reached
+   * at all once a signature has already failed.
+   */
+  it('an invalid signature short-circuits before tokenization is even attempted - a broken secret store is never consulted', () => {
+    const { publicKeyPem } = generateKeypair();
+    const { privateKeyPem: wrongPrivateKey } = generateKeypair();
+    const record = withGenuineSignature(findRecord(cases, 'postQuotes', 'start'), 'test-dfsp', wrongPrivateKey);
+    const explodingSecretStore: PiiSecretStore = {
+      getSecret: () => {
+        throw new Error('tokenization must never be attempted before a valid signature is confirmed');
+      },
+    };
+
+    const result = buildEnvelopeFromKafkaValue(
+      JSON.stringify(record),
+      baseDeps(buildKeyStore({ 'test-dfsp': publicKeyPem }), explodingSecretStore),
+    );
+
+    expect(result).toEqual({ outcome: 'skipped', reason: 'invalid-signature', detail: expect.any(String) });
+  });
+
+  it('a valid signature with an unavailable PII secret is skipped, fail-closed - never forwarded with raw PII (plan.md §7.1 #1)', () => {
+    const { publicKeyPem, privateKeyPem } = generateKeypair();
+    const record = withGenuineSignature(findRecord(cases, 'postQuotes', 'start'), 'test-dfsp', privateKeyPem);
+
+    const result = buildEnvelopeFromKafkaValue(
+      JSON.stringify(record),
+      baseDeps(buildKeyStore({ 'test-dfsp': publicKeyPem }), buildSecretStore(undefined)),
+    );
+
+    expect(result).toEqual({ outcome: 'skipped', reason: 'pii-secret-unavailable', detail: expect.any(String) });
+  });
+
+  it('a TRANSFER record forwards with its body completely unaffected by tokenization - nothing in it is on the Fields-to-Tokenize table', () => {
+    const { publicKeyPem, privateKeyPem } = generateKeypair();
+    const record = withGenuineSignature(findRecord(cases, 'prepareTransfer', 'start'), 'test-dfsp', privateKeyPem);
+    const originalBody = selectPayload(record) as Record<string, unknown>;
+
+    const result = buildEnvelopeFromKafkaValue(JSON.stringify(record), baseDeps(buildKeyStore({ 'test-dfsp': publicKeyPem })));
+
+    expect(result.outcome).toBe('forwarded');
+    if (result.outcome !== 'forwarded') throw new Error('unreachable');
+    expect(result.envelope.body).toEqual(originalBody);
   });
 
   it('a Phase 2 skip (unreadable) short-circuits before JWS or envelope construction ever run - the reason/detail pass through unchanged', () => {
