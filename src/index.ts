@@ -12,6 +12,7 @@ import type { Logger } from './interfaces/logger.interface';
 import { loadConfiguration } from './services/config.service';
 import { createHealthProvider, resolveKafkaReadiness, resolvePiiSecretReadiness } from './services/health.service';
 import { createIngestionHandler } from './services/ingestion-consumer.service';
+import { PiiCircuitBreaker } from './services/pii-circuit-breaker.service';
 
 /**
  * Composition root: reads configuration, builds the clients, injects them, and
@@ -37,6 +38,7 @@ interface Service {
   kafka?: KafkaConnection;
   keyStore: FilePublicKeyStoreClient;
   secretStore: FilePiiSecretClient;
+  piiBreaker: PiiCircuitBreaker;
 }
 
 const build = (): Service => {
@@ -54,6 +56,13 @@ const build = (): Service => {
   // in `/health/ready` from the first probe, not discovered on the first
   // QUOTE/FXQUOTE record.
   const secretStore = new FilePiiSecretClient(config.pii.secretPath, logger);
+  // `plan.md` §7.1 #1 (gate item #1): one breaker, built once here and
+  // injected - same composition-root discipline as `keyStore`/`secretStore`
+  // above, not a module-level singleton. Deliberately process-wide, not
+  // per-partition - see `pii-circuit-breaker.service.ts`'s own comment for
+  // why a single shared counter is the correct model for this specific
+  // failure domain.
+  const piiBreaker = new PiiCircuitBreaker(config.pii.circuitBreakerThreshold);
 
   const health = createHealthProvider(
     config.functionName,
@@ -61,7 +70,7 @@ const build = (): Service => {
     () => resolvePiiSecretReadiness(secretStore.getSecret().outcome === 'available'),
   );
 
-  return { config, logger, server: createHttpServer(health), kafka, keyStore, secretStore };
+  return { config, logger, server: createHttpServer(health), kafka, keyStore, secretStore, piiBreaker };
 };
 
 /**
@@ -87,7 +96,16 @@ const connectKafka = async (service: Service): Promise<void> => {
   try {
     await service.kafka.connect();
     await service.kafka.subscribe();
-    await service.kafka.run(createIngestionHandler(service.kafka, service.logger, service.keyStore, service.secretStore));
+    await service.kafka.run(
+      createIngestionHandler({
+        kafka: service.kafka,
+        logger: service.logger,
+        keyStore: service.keyStore,
+        secretStore: service.secretStore,
+        piiRetry: service.config.pii,
+        breaker: service.piiBreaker,
+      }),
+    );
   } catch (err) {
     service.logger.error('Kafka consumer failed to connect/subscribe/run at startup', err, 'start');
   }

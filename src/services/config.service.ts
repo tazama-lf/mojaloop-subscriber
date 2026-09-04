@@ -16,6 +16,11 @@ const DEFAULT_PPA_TIMEOUT_MS = 5000;
 const DEFAULT_PPA_MAX_RETRIES = 3;
 const DEFAULT_PPA_RETRY_BASE_MS = 1000;
 const DEFAULT_PPA_REPROBE_INTERVAL_MS = 10_000;
+/** `plan.md` §7.1 #1 / §8.1 #2 - mirrors the PPA defaults above, per COMESA's own "for consistency" recommendation. Independently configurable (N6), not the same field. */
+const DEFAULT_PII_MAX_RETRIES = 3;
+const DEFAULT_PII_RETRY_BASE_MS = 1000;
+const DEFAULT_PII_CIRCUIT_BREAKER_THRESHOLD = 5;
+const DEFAULT_PII_REPROBE_INTERVAL_MS = 10_000;
 const NO_BROKERS = 0;
 
 /** pino's level names. An unrecognised level is a config error, not a silent fallback to `info`. */
@@ -124,9 +129,20 @@ const loadJws = (env: Environment): Configuration['jws'] => ({
   publicKeyDir: readString(env, 'JWS_PUBLIC_KEY_DIR', 'tools/dfsp-keys/store'),
 });
 
-/** US-PII-02: no default that silently points at a real production secret - `tools/pii-secret/generated/local.secret` is this repo's own local-harness file, not a production location. */
+/**
+ * US-PII-02: no default that silently points at a real production secret -
+ * `tools/pii-secret/generated/local.secret` is this repo's own local-harness
+ * file, not a production location. The retry/breaker fields are gate item
+ * #1's own config (`plan.md` §7.1 #1) - see `PiiConfig`'s own comment for why
+ * these are independent of `loadPpa`'s fields above despite mirroring their
+ * defaults.
+ */
 const loadPii = (env: Environment): Configuration['pii'] => ({
   secretPath: readString(env, 'PII_SECRET_PATH', 'tools/pii-secret/generated/local.secret'),
+  maxRetries: readNumber(env, 'PII_MAX_RETRIES', DEFAULT_PII_MAX_RETRIES),
+  retryBaseMs: readNumber(env, 'PII_RETRY_BASE_MS', DEFAULT_PII_RETRY_BASE_MS),
+  circuitBreakerThreshold: readNumber(env, 'PII_CIRCUIT_BREAKER_THRESHOLD', DEFAULT_PII_CIRCUIT_BREAKER_THRESHOLD),
+  reprobeIntervalMs: readNumber(env, 'PII_REPROBE_INTERVAL_MS', DEFAULT_PII_REPROBE_INTERVAL_MS),
 });
 
 export const loadConfiguration = (env: Environment = process.env): Configuration => ({

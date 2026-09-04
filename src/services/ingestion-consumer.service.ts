@@ -1,10 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import { buildEnvelopeFromKafkaValue, type EnvelopePipelineOutcome } from './envelope-pipeline.service';
+import type { PiiCircuitBreaker, FailureTransition } from './pii-circuit-breaker.service';
+import { computeBackoffMs } from './retry-backoff.service';
+import type { Configuration } from '../interfaces/config.interface';
 import type { ConsumedMessage, KafkaConnection, MessageHandler } from '../interfaces/kafka.interface';
 import type { PublicKeyStore } from '../interfaces/jws.interface';
 import type { Logger } from '../interfaces/logger.interface';
 import type { PiiSecretStore } from '../interfaces/pii.interface';
+
+/** `createIngestionHandler`'s own dependencies, bundled (`@typescript-eslint/max-params` - six positional arguments is exactly the kind of call site `EnvelopePipelineDeps` already models this same way, one layer down). */
+export interface IngestionHandlerDeps {
+  readonly kafka: Pick<KafkaConnection, 'advance' | 'pause' | 'resume'>;
+  readonly logger: Logger;
+  readonly keyStore: PublicKeyStore;
+  readonly secretStore: PiiSecretStore;
+  readonly piiRetry: Pick<Configuration['pii'], 'maxRetries' | 'retryBaseMs' | 'circuitBreakerThreshold' | 'reprobeIntervalMs'>;
+  readonly breaker: PiiCircuitBreaker;
+}
 
 /**
  * Wires Phase 3's per-record decision (`buildEnvelopeFromKafkaValue`,
@@ -17,28 +31,53 @@ import type { PiiSecretStore } from '../interfaces/pii.interface';
  * **never** `message.key` - Mojoloop's `traceId` is not transaction-scoped
  * (core-knowledge.md §2.6) and V10 (`plan.md` §12) settles UUID over ULID.
  *
- * **The offset is advanced unconditionally here - forwarded or skipped
- * alike.** This is Phase 2/3's own scope, not the system's final rule: N1
- * ("commit only on PPA HTTP 200", engineering-rules.md §1) governs once
- * Phase 5 adds delivery. Until then nothing exists whose failure would need
- * the offset held back for - there is no dispatch to retry or pause for -
- * so advancing after every decision is the honest behaviour for what this
- * phase actually does, not a preview of the final one. Phase 5 replaces the
- * unconditional `advance` below with the retry/pause state machine
- * (US-MLA-07), reading `Pick<KafkaConnection, 'advance'>` becomes the fuller
- * port.
+ * **The offset is advanced unconditionally here for every outcome except
+ * one.** This is still Phase 2/3's own scope for everything but PII
+ * tokenization: N1 ("commit only on PPA HTTP 200", engineering-rules.md §1)
+ * fully governs once Phase 5 adds delivery, and nothing else here has
+ * anything to retry or pause for yet. **`pii-secret-unavailable` is the one
+ * exception, ahead of Phase 5** - COMESA's fail-mode answer (`plan.md` §7.1
+ * #1, gate item #1 in `continue - before phase 5.md` §2) reclassifies a
+ * tokenization failure from permanent (skip once, log, advance) to
+ * transient (retry, park, feed a breaker, offset withheld) - the same
+ * `engineering-rules.md` §6.1 category PPA 5xx/timeout will use once Phase 5
+ * builds that client, mirrored here at CCH's explicit request "for
+ * consistency" rather than waiting for Phase 5 to exist.
  *
  * **No dedicated alert channel exists yet** (Phase 6, plan.md §9) - a
- * missing/invalid signature logs at `error` with a `SECURITY` marker, which
- * is the honest interim equivalent of US-MLA-05's "security log, alert
- * raised" until a real alert channel exists; this is not claimed as a wired
- * alert.
+ * missing/invalid signature, or a PII secret failure, logs at `error` with
+ * a marker, which is the honest interim equivalent of "security log, alert
+ * raised" / "alert raised" until a real alert channel exists; this is not
+ * claimed as a wired alert.
  */
 export const createIngestionHandler =
-  (kafka: Pick<KafkaConnection, 'advance'>, logger: Logger, keyStore: PublicKeyStore, secretStore: PiiSecretStore): MessageHandler =>
+  (deps: IngestionHandlerDeps): MessageHandler =>
   async (message: ConsumedMessage): Promise<void> => {
+    const { kafka, logger, keyStore, secretStore, piiRetry, breaker } = deps;
     try {
-      logOutcome(message, logger, keyStore, secretStore);
+      const correlationId = randomUUID();
+      const timestamp = new Date().toISOString();
+      const attempt = (): EnvelopePipelineOutcome =>
+        buildEnvelopeFromKafkaValue(message.value, { keyStore, secretStore, correlationId, timestamp });
+      const at = `partition ${String(message.partition)} offset ${message.offset}`;
+
+      let outcome = attempt();
+
+      if (isPiiUnavailable(outcome)) {
+        outcome = await runRetryBurst(outcome, attempt, piiRetry, breaker);
+
+        if (isPiiUnavailable(outcome)) {
+          // Exhausted the blocking burst above. Hand off to the detached
+          // reprobe loop and return *without* advancing - deliberately not
+          // awaited here. See parkAndReprobe's own comment for why: an
+          // outage of unknown duration must not block this eachMessage call,
+          // which would starve kafkajs's heartbeat on this partition.
+          parkAndReprobe({ attempt, message, at, kafka, logger, config: piiRetry, breaker });
+          return;
+        }
+      }
+
+      logResolvedOutcome(outcome, message, logger);
       await kafka.advance(message.partition, message.offset);
     } catch (err) {
       // The port's own contract (`kafka.interface.ts`): onMessage must
@@ -46,12 +85,167 @@ export const createIngestionHandler =
       // problem, not a record problem - surfaced loudly, not retried by
       // this handler (kafkajs's own reconnect logic, Phase 0, is what
       // recovers the connection; this handler has no retry loop of its own
-      // to run).
+      // to run for anything other than the PII-secret case above).
       logger.error(`Unhandled failure processing partition ${String(message.partition)} offset ${message.offset}`, err, 'ingestion');
     }
   };
 
 type SkippedOutcome = Extract<EnvelopePipelineOutcome, { outcome: 'skipped' }>;
+type PiiUnavailableOutcome = Extract<SkippedOutcome, { reason: 'pii-secret-unavailable' }>;
+
+const isPiiUnavailable = (outcome: EnvelopePipelineOutcome): outcome is PiiUnavailableOutcome =>
+  outcome.outcome === 'skipped' && outcome.reason === 'pii-secret-unavailable';
+
+/**
+ * The initial, blocking retry sequence for one event - up to
+ * `config.maxRetries` further attempts beyond the one already made,
+ * exponential backoff with genuinely random jitter under 1s/2s/4s ceilings
+ * (`retry-backoff.service.ts`), matching `plan.md` §7.1 #1's "mirror the
+ * existing MLA→PPA shape" recommendation. Blocking `eachMessage` for this
+ * short a sequence (low seconds under the default config) is safe and far
+ * simpler than pausing/resuming for it - kafkajs's own session-timeout
+ * default is well above this. `parkAndReprobe` takes over once this is
+ * exhausted, specifically so an outage of *unknown* duration never blocks
+ * `eachMessage` the same way.
+ *
+ * A success partway through resets the breaker (`recordSuccess`) - this
+ * event never reached the point of counting as one of the breaker's
+ * consecutive failures, so there is nothing to log here beyond the normal
+ * outcome logging the caller already does for a `forwarded` result.
+ */
+const runRetryBurst = async (
+  initialOutcome: PiiUnavailableOutcome,
+  attempt: () => EnvelopePipelineOutcome,
+  config: Pick<Configuration['pii'], 'maxRetries' | 'retryBaseMs'>,
+  breaker: PiiCircuitBreaker,
+): Promise<EnvelopePipelineOutcome> => {
+  let outcome: EnvelopePipelineOutcome = initialOutcome;
+  for (let attemptNumber = 1; attemptNumber <= config.maxRetries; attemptNumber += 1) {
+    await delay(computeBackoffMs(attemptNumber, { baseMs: config.retryBaseMs }));
+    outcome = attempt();
+    if (!isPiiUnavailable(outcome)) {
+      breaker.recordSuccess();
+      return outcome;
+    }
+  }
+  return outcome;
+};
+
+/**
+ * Logs the breaker's escalation from an informational "this one event is
+ * parked" state to a systemic "consumption is halting" one - exactly once,
+ * on the transition, never repeated on every subsequent failed reprobe
+ * (`engineering-rules.md` §6.2: "distinguish parked from dead" - MLA has no
+ * DLQ, so the equivalent escalation here is alert severity, not a different
+ * queue).
+ */
+const logTripIfJust = (transition: FailureTransition, logger: Logger): void => {
+  if (transition.justTripped) {
+    logger.error(
+      `Circuit breaker tripped: ${String(transition.consecutiveFailures)} consecutive PII secret failures - consumption paused on the affected partition(s) pending recovery`,
+      undefined,
+      'ingestion',
+    );
+  }
+};
+
+interface ParkParams {
+  readonly attempt: () => EnvelopePipelineOutcome;
+  readonly message: ConsumedMessage;
+  readonly at: string;
+  readonly kafka: Pick<KafkaConnection, 'advance' | 'pause' | 'resume'>;
+  readonly logger: Logger;
+  readonly config: Pick<Configuration['pii'], 'circuitBreakerThreshold' | 'reprobeIntervalMs'>;
+  readonly breaker: PiiCircuitBreaker;
+}
+
+/**
+ * The parked-event path (`plan.md` §7.1 #1; US-MLA-07's own "retry
+ * exhaustion parks the event... MLA continues periodically retrying this
+ * same paused event", mirrored here for the PII secret rather than PPA).
+ *
+ * **Deliberately detached from the `eachMessage` call that reached
+ * exhaustion.** `createIngestionHandler` calls this synchronously and then
+ * returns *without awaiting it* - kafkajs will not fetch this partition's
+ * next message while it stays paused (below), so nothing is lost by
+ * returning early, and doing so is what keeps kafkajs's own heartbeat
+ * running for as long as the underlying outage lasts, however long that is.
+ * Blocking `eachMessage` itself indefinitely instead would risk the broker
+ * timing this consumer out of the group and forcing a spurious rebalance -
+ * exactly the failure mode `consumer.pause()` exists to avoid.
+ *
+ * **Never relies on Kafka redelivering the parked message.** Once
+ * `eachMessage` returns, kafkajs's own internal fetch position for this
+ * partition has already moved past this offset, whether or not it was
+ * committed - `pause()`/`resume()` govern *future* fetches, not replay of
+ * an already-delivered message. This function therefore holds the message's
+ * own data in closure (via `attempt`) and retries directly against it,
+ * calling `kafka.advance` itself once tokenization succeeds - nothing
+ * upstream does that for the parked case.
+ *
+ * **Owns its own uncaught-exception discipline**, independently of
+ * `createIngestionHandler`'s try/catch: this runs later, driven by
+ * `setTimeout`, entirely outside that call's stack. An escape here is a
+ * timer callback's own uncaught exception (fatal to the process), not a
+ * message-processing failure any handler contract governs.
+ */
+const parkAndReprobe = (params: ParkParams): void => {
+  const { attempt, message, at, kafka, logger, config, breaker } = params;
+
+  const burstTransition = breaker.recordFailure();
+  logger.error(
+    `PII secret store still unavailable after retrying at ${at} - parking event, pausing partition ${String(message.partition)} until it recovers`,
+    undefined,
+    'ingestion',
+  );
+  logTripIfJust(burstTransition, logger);
+  kafka.pause(message.partition);
+
+  const reprobe = async (): Promise<void> => {
+    try {
+      const outcome = attempt();
+
+      if (!isPiiUnavailable(outcome)) {
+        try {
+          await kafka.advance(message.partition, message.offset);
+        } catch (err) {
+          // A broker problem, not a PII-secret problem (the same class the
+          // top-level handler's own catch treats as "surfaced loudly, not
+          // retried by this handler" elsewhere) - reprobing again on the
+          // same timer retries the commit along with everything else,
+          // rather than inventing a second, bespoke retry policy for it.
+          logger.error(`Failed to advance offset for a recovered parked event at ${at} - will retry`, err, 'ingestion');
+          setTimeout(() => {
+            reprobe();
+          }, config.reprobeIntervalMs);
+          return;
+        }
+
+        const transition = breaker.recordSuccess();
+        if (transition.justRecovered) {
+          logger.log(
+            `PII secret store recovered at ${at} - circuit breaker reset, resuming partition ${String(message.partition)}`,
+            'ingestion',
+          );
+        }
+        logResolvedOutcome(outcome, message, logger);
+        kafka.resume(message.partition);
+        return;
+      }
+
+      logTripIfJust(breaker.recordFailure(), logger);
+    } catch (err) {
+      logger.error(`Unhandled failure reprobing a parked event at ${at}`, err, 'ingestion');
+    }
+    setTimeout(() => {
+      reprobe();
+    }, config.reprobeIntervalMs);
+  };
+
+  setTimeout(() => {
+    reprobe();
+  }, config.reprobeIntervalMs);
+};
 
 /**
  * Phase 2's own five reasons (`ingestion.service.ts`) - unchanged from
@@ -86,15 +280,24 @@ const logIngestionSkip = (outcome: SkippedOutcome, at: string, logger: Logger): 
 };
 
 /**
- * Phase 3/4's own five reasons (`envelope-pipeline.service.ts`) -
- * `pii-secret-unavailable` new in this story. As above, `detail` is
- * interpolated with no `?? 'fallback'`: every construction site in
- * `envelope-pipeline.service.ts` for the five reasons handled below
- * (`verification.reason`, `tokenized.reason`, `built.detail`,
- * `JSON.stringify(schemaResult.errors)`) supplies a required `string`, never
- * `undefined` - a fallback for a case none of them can produce is dead code
- * (engineering-rules.md §5), the same finding `logIngestionSkip` above acts
- * on.
+ * Phase 3/4's own four remaining reasons (`envelope-pipeline.service.ts`) -
+ * `pii-secret-unavailable` is deliberately **not** one of the explicit cases
+ * here any more. `createIngestionHandler`'s retry/park/breaker path above
+ * always intercepts that reason before any outcome reaches this dispatcher
+ * (a success ends the retry burst before this is called at all; exhaustion
+ * goes to `parkAndReprobe`, which returns without ever calling this
+ * function) - it is structurally unreachable through this file's own call
+ * graph, not merely rare, so keeping an explicit case for it would be dead
+ * code no test can honestly exercise (engineering-rules.md §5, the same
+ * finding already applied to `pii-secret.client.ts`'s and
+ * `tokenization.service.ts`'s own fallback ternaries). `EnvelopeSkipReason`
+ * still includes it as a *type* - `tokenizeBody`'s pure outcome contract is
+ * unchanged - only this consumer-layer dispatch stopped being one of its
+ * callers.
+ *
+ * As before, `detail` is interpolated with no `?? 'fallback'`: every
+ * construction site in `envelope-pipeline.service.ts` for the four reasons
+ * handled below supplies a required `string`, never `undefined`.
  */
 const logEnvelopeSkip = (outcome: SkippedOutcome, at: string, logger: Logger): void => {
   switch (outcome.reason) {
@@ -120,17 +323,6 @@ const logEnvelopeSkip = (outcome: SkippedOutcome, at: string, logger: Logger): v
       // signature."
       logger.error(`Public-key store unavailable at ${at}: ${outcome.detail}`, undefined, 'ingestion');
       return;
-    case 'pii-secret-unavailable':
-      // Deliberately NOT logged as a security event, same reasoning as
-      // key-source-unavailable above: an unloaded secret is an
-      // infrastructure fault, not evidence of a forged event. This line is
-      // the interim form of the tokenization-failure-rate metric
-      // core-knowledge.md §4.3 requires - Phase 6 gives it a real one. Build
-      // fails closed by default (`plan.md` §7.1 #1): an event landing here
-      // was skipped, never forwarded with raw PII, so this counts blocked
-      // events, not leaked ones.
-      logger.error(`PII secret store unavailable at ${at}: ${outcome.detail}`, undefined, 'ingestion');
-      return;
     case 'incomplete-envelope':
       logger.error(`Incomplete envelope at ${at}: ${outcome.detail}`, undefined, 'ingestion');
       return;
@@ -144,13 +336,8 @@ const logEnvelopeSkip = (outcome: SkippedOutcome, at: string, logger: Logger): v
 
 const PHASE_2_SKIP_REASONS: ReadonlySet<string> = new Set(['unreadable', 'fx-quote-rejected', 'unclassifiable', 'egress', 'party-lookup']);
 
-const logOutcome = (message: ConsumedMessage, logger: Logger, keyStore: PublicKeyStore, secretStore: PiiSecretStore): void => {
-  const outcome = buildEnvelopeFromKafkaValue(message.value, {
-    keyStore,
-    secretStore,
-    correlationId: randomUUID(),
-    timestamp: new Date().toISOString(),
-  });
+/** Logs an already-resolved outcome. Split out from the old `logOutcome` so `createIngestionHandler` can interleave the retry/park logic between computing an outcome and logging it. */
+const logResolvedOutcome = (outcome: EnvelopePipelineOutcome, message: ConsumedMessage, logger: Logger): void => {
   const at = `partition ${String(message.partition)} offset ${message.offset}`;
 
   if (outcome.outcome === 'forwarded') {

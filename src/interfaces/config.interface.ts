@@ -52,9 +52,27 @@ export interface JwsConfig {
  * production secret whose ownership and rotation strategy are both still
  * open (`plan.md` §7.1 #2, #4); local work populates this path via
  * `npm run pii-secret:generate` (`tools/pii-secret`).
+ *
+ * **The four retry/breaker fields below implement COMESA's [2026-09-04]
+ * fail-mode answer** (`plan.md` §7.1 #1, gate item #1 in
+ * `continue - before phase 5.md` §2): a tokenization failure is transient
+ * (retry, park, feed a breaker), not permanent (skip once, log). Configured
+ * independently from `PpaConfig`'s own retry/breaker fields (N6) even though
+ * the shipped defaults mirror them for consistency, per COMESA's own
+ * recommendation — this is a genuinely different failure domain (a single
+ * process-wide secret, not a per-call HTTP dependency) and may need tuning
+ * separately from PPA's once COMESA gives real values for either.
  */
 export interface PiiConfig {
   secretPath: string;
+  /** Retries after the initial attempt before an event is parked. Mirrors `PpaConfig.maxRetries`'s default (3). */
+  maxRetries: number;
+  /** Base backoff in ms for the exponential 1×/2×/4× sequence, before genuinely random jitter is added. Mirrors `PpaConfig.retryBaseMs`'s default (1000). */
+  retryBaseMs: number;
+  /** Consecutive failures (burst exhaustion or a parked reprobe) before the breaker trips. Mirrors `PpaConfig`'s recommended default (5, `plan.md` §8.1 #2) — this port has no config field of its own yet since Phase 5 hasn't built the PPA breaker. */
+  circuitBreakerThreshold: number;
+  /** How often a parked event is reprobed once the initial retry burst is exhausted. Mirrors `PpaConfig.reprobeIntervalMs`'s default (10000). */
+  reprobeIntervalMs: number;
 }
 
 export interface Configuration {

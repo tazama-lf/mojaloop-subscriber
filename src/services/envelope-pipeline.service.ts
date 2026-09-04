@@ -90,11 +90,14 @@ export const buildEnvelopeFromKafkaValue = (value: string | null, deps: Envelope
   }
 
   // core-knowledge.md §3.2 step 6, reached only once step 5 (above) has
-  // already succeeded (N3). Fail-closed by default (`plan.md` §7.1 #1,
-  // §7.2): a secret unavailable at this point skips the event rather than
-  // forwarding it with raw PII - CCH's fail-mode decision, whichever way it
-  // lands, is a change to this branch alone, not to anything above or below
-  // it.
+  // already succeeded (N3). Fail-closed, always: a secret unavailable at
+  // this point never forwards the event with raw PII - this pure function
+  // only ever reports the fact, unconditionally, as `pii-secret-unavailable`.
+  // COMESA's fail-mode answer (`plan.md` §7.1 #1) - retry, don't skip
+  // permanently - is a change to what the *caller* does with this outcome
+  // (`ingestion-consumer.service.ts`'s retry/park/breaker path), not to this
+  // branch or this function's own classification, which stays a single,
+  // synchronous decision per call either way.
   const tokenized = tokenizeBody(body, eventType, deps.secretStore);
   if (tokenized.outcome === 'secret-unavailable') {
     return { outcome: 'skipped', reason: 'pii-secret-unavailable', detail: tokenized.reason };

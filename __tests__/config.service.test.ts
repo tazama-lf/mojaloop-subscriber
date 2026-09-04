@@ -57,8 +57,14 @@ describe('loadConfiguration', () => {
       expect(loadConfiguration({}).jws).toEqual({ publicKeyDir: 'tools/dfsp-keys/store' });
     });
 
-    it('defaults the PII secret path to the local harness path, never a production location', () => {
-      expect(loadConfiguration({}).pii).toEqual({ secretPath: 'tools/pii-secret/generated/local.secret' });
+    it("defaults the PII secret path to the local harness path, never a production location, and the retry/breaker shape to plan.md §7.1 #1 / §8.1 #2's recommended defaults", () => {
+      expect(loadConfiguration({}).pii).toEqual({
+        secretPath: 'tools/pii-secret/generated/local.secret',
+        maxRetries: 3,
+        retryBaseMs: 1000,
+        circuitBreakerThreshold: 5,
+        reprobeIntervalMs: 10_000,
+      });
     });
 
     it('reads from process.env when no environment is supplied', () => {
@@ -85,6 +91,10 @@ describe('loadConfiguration', () => {
         PPA_REPROBE_INTERVAL_MS: '30000',
         JWS_PUBLIC_KEY_DIR: '/mnt/dfsp-keys',
         PII_SECRET_PATH: '/mnt/secrets/pii.key',
+        PII_MAX_RETRIES: '4',
+        PII_RETRY_BASE_MS: '500',
+        PII_CIRCUIT_BREAKER_THRESHOLD: '7',
+        PII_REPROBE_INTERVAL_MS: '15000',
       });
 
       expect(config.functionName).toBe('mla-one');
@@ -102,6 +112,10 @@ describe('loadConfiguration', () => {
       expect(config.ppa.reprobeIntervalMs).toBe(30_000);
       expect(config.jws.publicKeyDir).toBe('/mnt/dfsp-keys');
       expect(config.pii.secretPath).toBe('/mnt/secrets/pii.key');
+      expect(config.pii.maxRetries).toBe(4);
+      expect(config.pii.retryBaseMs).toBe(500);
+      expect(config.pii.circuitBreakerThreshold).toBe(7);
+      expect(config.pii.reprobeIntervalMs).toBe(15_000);
     });
 
     it('treats an empty or whitespace-only value as unset', () => {
