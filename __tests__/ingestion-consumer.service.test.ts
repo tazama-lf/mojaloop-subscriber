@@ -78,6 +78,36 @@ const buildPiiRetryConfig = (
 
 const buildBreaker = (threshold = 5): PiiCircuitBreaker => new PiiCircuitBreaker(threshold);
 
+/** Same role as `buildPiiRetryConfig` above, for the PPA delivery retry burst (`runPpaRetryBurst`, `plan.md` §8) - small, fast values so a test that exhausts the burst does not actually wait out real backoff. */
+const buildPpaRetryConfig = (
+  overrides: Partial<Pick<Configuration['ppa'], 'maxRetries' | 'retryBaseMs'>> = {},
+): Pick<Configuration['ppa'], 'maxRetries' | 'retryBaseMs'> => ({
+  maxRetries: 2,
+  retryBaseMs: 10,
+  ...overrides,
+});
+
+/** Module-scope so both the PPA delivery-gate and retry-burst describe blocks below can share it - a forwarding-reaching handler wired with a real (mocked) `ppaClient`, JWS always valid. */
+const buildForwardingHandler = (
+  ppaClient: jest.Mocked<PpaClient>,
+  kafka: MockKafka,
+  logger: jest.Mocked<Logger>,
+  ppaRetry = buildPpaRetryConfig(),
+): MessageHandler => {
+  const handler = createIngestionHandler({
+    kafka,
+    logger,
+    keyStore: buildKeyStore(),
+    secretStore: buildSecretStore(),
+    piiRetry: buildPiiRetryConfig(),
+    breaker: buildBreaker(),
+    ppaClient,
+    ppaRetry,
+  });
+  jest.spyOn(jwsVerificationService, 'verifyJws').mockReturnValue({ outcome: 'valid' });
+  return handler;
+};
+
 describe("createIngestionHandler - advances the offset unconditionally, logs distinctly per outcome (plan.md §5), except pii-secret-unavailable (plan.md §7.1 #1) and a forwarded record's own PPA delivery (plan.md §8)", () => {
   it('logs and advances for a forwarded record', async () => {
     const kafka = buildKafka();
@@ -90,6 +120,7 @@ describe("createIngestionHandler - advances the offset unconditionally, logs dis
       piiRetry: buildPiiRetryConfig(),
       breaker: buildBreaker(),
       ppaClient: buildPpaClient(),
+      ppaRetry: buildPpaRetryConfig(),
     });
     const verifySpy = jest.spyOn(jwsVerificationService, 'verifyJws').mockReturnValueOnce({ outcome: 'valid' });
 
@@ -111,6 +142,7 @@ describe("createIngestionHandler - advances the offset unconditionally, logs dis
       piiRetry: buildPiiRetryConfig(),
       breaker: buildBreaker(),
       ppaClient: buildPpaClient(),
+      ppaRetry: buildPpaRetryConfig(),
     });
 
     await handler({ partition: 2, offset: '76316', key: null, value: null, headers: {}, timestamp: '1' });
@@ -130,6 +162,7 @@ describe("createIngestionHandler - advances the offset unconditionally, logs dis
       piiRetry: buildPiiRetryConfig(),
       breaker: buildBreaker(),
       ppaClient: buildPpaClient(),
+      ppaRetry: buildPpaRetryConfig(),
     });
     const first = fxRejections[0];
     if (first === undefined) throw new Error('fixture is empty');
@@ -151,6 +184,7 @@ describe("createIngestionHandler - advances the offset unconditionally, logs dis
       piiRetry: buildPiiRetryConfig(),
       breaker: buildBreaker(),
       ppaClient: buildPpaClient(),
+      ppaRetry: buildPpaRetryConfig(),
     });
     const processRecordSpy = jest
       .spyOn(ingestionService, 'processRecord')
@@ -177,6 +211,7 @@ describe("createIngestionHandler - advances the offset unconditionally, logs dis
       piiRetry: buildPiiRetryConfig(),
       breaker: buildBreaker(),
       ppaClient: buildPpaClient(),
+      ppaRetry: buildPpaRetryConfig(),
     });
 
     await handler(toMessage(findRecord(cases, operation, action)));
@@ -196,6 +231,7 @@ describe("createIngestionHandler - advances the offset unconditionally, logs dis
       piiRetry: buildPiiRetryConfig(),
       breaker: buildBreaker(),
       ppaClient: buildPpaClient(),
+      ppaRetry: buildPpaRetryConfig(),
     });
     const verifySpy = jest.spyOn(jwsVerificationService, 'verifyJws').mockReturnValueOnce({ outcome: 'valid' });
 
@@ -216,6 +252,7 @@ describe("createIngestionHandler - advances the offset unconditionally, logs dis
       piiRetry: buildPiiRetryConfig(),
       breaker: buildBreaker(),
       ppaClient: buildPpaClient(),
+      ppaRetry: buildPpaRetryConfig(),
     });
     const verifySpy = jest.spyOn(jwsVerificationService, 'verifyJws').mockReturnValueOnce({ outcome: 'missing-signature' });
 
@@ -237,6 +274,7 @@ describe("createIngestionHandler - advances the offset unconditionally, logs dis
       piiRetry: buildPiiRetryConfig(),
       breaker: buildBreaker(),
       ppaClient: buildPpaClient(),
+      ppaRetry: buildPpaRetryConfig(),
     });
     const verifySpy = jest
       .spyOn(jwsVerificationService, 'verifyJws')
@@ -262,6 +300,7 @@ describe("createIngestionHandler - advances the offset unconditionally, logs dis
       piiRetry: buildPiiRetryConfig(),
       breaker: buildBreaker(),
       ppaClient: buildPpaClient(),
+      ppaRetry: buildPpaRetryConfig(),
     });
     const verifySpy = jest
       .spyOn(jwsVerificationService, 'verifyJws')
@@ -287,6 +326,7 @@ describe("createIngestionHandler - advances the offset unconditionally, logs dis
       piiRetry: buildPiiRetryConfig(),
       breaker: buildBreaker(),
       ppaClient: buildPpaClient(),
+      ppaRetry: buildPpaRetryConfig(),
     });
     const verifySpy = jest.spyOn(jwsVerificationService, 'verifyJws').mockReturnValueOnce({ outcome: 'valid' });
     const record = findRecord(cases, 'postQuotes', 'start');
@@ -313,6 +353,7 @@ describe("createIngestionHandler - advances the offset unconditionally, logs dis
       piiRetry: buildPiiRetryConfig(),
       breaker: buildBreaker(),
       ppaClient: buildPpaClient(),
+      ppaRetry: buildPpaRetryConfig(),
     });
     const verifySpy = jest.spyOn(jwsVerificationService, 'verifyJws').mockReturnValueOnce({ outcome: 'valid' });
     const validateSpy = jest
@@ -340,20 +381,6 @@ describe("createIngestionHandler - advances the offset unconditionally, logs dis
  * temporary safety net rather than an oversight.
  */
 describe('createIngestionHandler - the PPA delivery gate for a forwarded record (plan.md §8)', () => {
-  const buildForwardingHandler = (ppaClient: jest.Mocked<PpaClient>, kafka: MockKafka, logger: jest.Mocked<Logger>): MessageHandler => {
-    const handler = createIngestionHandler({
-      kafka,
-      logger,
-      keyStore: buildKeyStore(),
-      secretStore: buildSecretStore(),
-      piiRetry: buildPiiRetryConfig(),
-      breaker: buildBreaker(),
-      ppaClient,
-    });
-    jest.spyOn(jwsVerificationService, 'verifyJws').mockReturnValue({ outcome: 'valid' });
-    return handler;
-  };
-
   afterEach(() => {
     jest.restoreAllMocks();
   });
@@ -393,6 +420,118 @@ describe('createIngestionHandler - the PPA delivery gate for a forwarded record 
       expect(message).toContain(expectedText);
     },
   );
+});
+
+/**
+ * `plan.md` §8's own checklist: "5xx / timeout / TLS-handshake failure ⇒
+ * retry ×3, exponential backoff with genuinely random jitter, offset not
+ * advancing" and "TLS handshake failure treated as transient... reason
+ * preserved in the alert." `Math.random` pinned to 0 for the whole block -
+ * same reasoning as the PII retry block below: it collapses the burst's
+ * own backoff to nowhere near `reprobeIntervalMs`-scale gaps, so a single
+ * `advanceTimersByTimeAsync(1)` flushes every attempt deterministically
+ * (`retry-backoff.service.test.ts` is the jitter-genuinely-varies proof
+ * itself, not this file's job to repeat).
+ */
+describe('createIngestionHandler - the PPA delivery retry burst for a transient result (plan.md §8)', () => {
+  let randomSpy: jest.SpiedFunction<typeof Math.random>;
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    randomSpy = jest.spyOn(Math, 'random').mockReturnValue(0);
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+    randomSpy.mockRestore();
+    jest.restoreAllMocks();
+  });
+
+  it('recovers mid-burst - advances normally once a retry succeeds, never pausing', async () => {
+    const kafka = buildKafka();
+    const logger = buildLogger();
+    const ppaClient: jest.Mocked<PpaClient> = {
+      deliver: jest
+        .fn()
+        .mockResolvedValueOnce({ outcome: 'server-error', status: 503, body: '' } satisfies PpaDeliveryResult)
+        .mockResolvedValueOnce({ outcome: 'success' } satisfies PpaDeliveryResult),
+    };
+    const handler = buildForwardingHandler(ppaClient, kafka, logger);
+
+    const settled = handler(toMessage(findRecord(cases, 'postQuotes', 'start')));
+    await jest.advanceTimersByTimeAsync(1);
+    await settled;
+
+    expect(ppaClient.deliver).toHaveBeenCalledTimes(2);
+    expect(kafka.advance).toHaveBeenCalledWith(2, '76316');
+    expect(kafka.pause).not.toHaveBeenCalled();
+  });
+
+  it('exhausts the burst after maxRetries attempts - pauses, never advances, having made exactly 1 + maxRetries delivery attempts', async () => {
+    const kafka = buildKafka();
+    const logger = buildLogger();
+    const ppaClient = buildPpaClient({ outcome: 'server-error', status: 503, body: '' });
+    const handler = buildForwardingHandler(ppaClient, kafka, logger, buildPpaRetryConfig({ maxRetries: 2 }));
+
+    const settled = handler(toMessage(findRecord(cases, 'postQuotes', 'start')));
+    await jest.advanceTimersByTimeAsync(1);
+    await settled;
+
+    expect(ppaClient.deliver).toHaveBeenCalledTimes(3); // 1 initial attempt + 2 retries
+    expect(kafka.advance).not.toHaveBeenCalled();
+    expect(kafka.pause).toHaveBeenCalledWith(2);
+  });
+
+  it('stops retrying the moment a retry itself turns permanent (client-error) - does not spend its remaining attempts on it', async () => {
+    const kafka = buildKafka();
+    const logger = buildLogger();
+    const ppaClient: jest.Mocked<PpaClient> = {
+      deliver: jest
+        .fn()
+        .mockResolvedValueOnce({ outcome: 'server-error', status: 503, body: '' } satisfies PpaDeliveryResult)
+        .mockResolvedValueOnce({ outcome: 'client-error', status: 400, body: '' } satisfies PpaDeliveryResult),
+    };
+    const handler = buildForwardingHandler(ppaClient, kafka, logger, buildPpaRetryConfig({ maxRetries: 5 }));
+
+    const settled = handler(toMessage(findRecord(cases, 'postQuotes', 'start')));
+    await jest.advanceTimersByTimeAsync(1);
+    await settled;
+
+    expect(ppaClient.deliver).toHaveBeenCalledTimes(2); // stopped the instant it turned permanent, not all 6 possible attempts
+    expect(kafka.advance).not.toHaveBeenCalled();
+    expect(kafka.pause).toHaveBeenCalledWith(2);
+  });
+
+  it('never retries a client-error from the first attempt - a single delivery call, immediate pause, no delay awaited', async () => {
+    const kafka = buildKafka();
+    const logger = buildLogger();
+    const ppaClient = buildPpaClient({ outcome: 'client-error', status: 400, body: '' });
+    const handler = buildForwardingHandler(ppaClient, kafka, logger);
+
+    await handler(toMessage(findRecord(cases, 'postQuotes', 'start')));
+
+    expect(ppaClient.deliver).toHaveBeenCalledTimes(1);
+    expect(kafka.advance).not.toHaveBeenCalled();
+    expect(kafka.pause).toHaveBeenCalledWith(2);
+  });
+
+  it('treats a TLS-handshake failure as transient, retrying it exactly like a 5xx - the exhaustion alert still names the handshake, never flattened to a generic 5xx message (R-22)', async () => {
+    const kafka = buildKafka();
+    const logger = buildLogger();
+    const ppaClient = buildPpaClient({ outcome: 'tls-handshake-failure', reason: 'socket hang up' });
+    const handler = buildForwardingHandler(ppaClient, kafka, logger, buildPpaRetryConfig({ maxRetries: 2 }));
+
+    const settled = handler(toMessage(findRecord(cases, 'postQuotes', 'start')));
+    await jest.advanceTimersByTimeAsync(1);
+    await settled;
+
+    expect(ppaClient.deliver).toHaveBeenCalledTimes(3);
+    expect(kafka.advance).not.toHaveBeenCalled();
+    const [message] = logger.error.mock.calls[0] as [string];
+    expect(message).toContain('TLS handshake failed');
+    expect(message).toContain('socket hang up');
+    expect(message).not.toMatch(/HTTP \d/);
+  });
 });
 
 /**
@@ -464,6 +603,7 @@ describe('createIngestionHandler - PII secret retry, park, and circuit breaker (
       piiRetry: config,
       breaker,
       ppaClient: buildPpaClient(),
+      ppaRetry: buildPpaRetryConfig(),
     });
     const verifySpy = jest.spyOn(jwsVerificationService, 'verifyJws').mockReturnValue({ outcome: 'valid' });
 
@@ -491,6 +631,7 @@ describe('createIngestionHandler - PII secret retry, park, and circuit breaker (
       piiRetry: config,
       breaker,
       ppaClient: buildPpaClient(),
+      ppaRetry: buildPpaRetryConfig(),
     });
     const verifySpy = jest.spyOn(jwsVerificationService, 'verifyJws').mockReturnValue({ outcome: 'valid' });
 
@@ -520,6 +661,7 @@ describe('createIngestionHandler - PII secret retry, park, and circuit breaker (
       piiRetry: config,
       breaker,
       ppaClient: buildPpaClient(),
+      ppaRetry: buildPpaRetryConfig(),
     });
     const verifySpy = jest.spyOn(jwsVerificationService, 'verifyJws').mockReturnValue({ outcome: 'valid' });
 
@@ -557,6 +699,7 @@ describe('createIngestionHandler - PII secret retry, park, and circuit breaker (
       piiRetry: config,
       breaker,
       ppaClient: buildPpaClient(),
+      ppaRetry: buildPpaRetryConfig(),
     });
     const verifySpy = jest.spyOn(jwsVerificationService, 'verifyJws').mockReturnValue({ outcome: 'valid' });
 
@@ -589,6 +732,7 @@ describe('createIngestionHandler - PII secret retry, park, and circuit breaker (
       piiRetry: config,
       breaker,
       ppaClient: buildPpaClient(),
+      ppaRetry: buildPpaRetryConfig(),
     });
     const verifySpy = jest.spyOn(jwsVerificationService, 'verifyJws').mockReturnValue({ outcome: 'valid' });
 
@@ -630,6 +774,7 @@ describe('createIngestionHandler - PII secret retry, park, and circuit breaker (
       piiRetry: config,
       breaker,
       ppaClient: buildPpaClient(),
+      ppaRetry: buildPpaRetryConfig(),
     });
     const verifySpy = jest
       .spyOn(jwsVerificationService, 'verifyJws')

@@ -112,6 +112,7 @@ const connectKafka = async (service: Service): Promise<void> => {
         piiRetry: service.config.pii,
         breaker: service.piiBreaker,
         ppaClient: service.ppaClient,
+        ppaRetry: service.config.ppa,
       }),
     );
   } catch (err) {
