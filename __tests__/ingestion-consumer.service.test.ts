@@ -6,10 +6,11 @@ import * as jwsVerificationService from '../src/services/jws-verification.servic
 import { PiiCircuitBreaker } from '../src/services/pii-circuit-breaker.service';
 import type { AuditRecordBody } from '../src/interfaces/audit-record.interface';
 import type { Configuration } from '../src/interfaces/config.interface';
-import type { ConsumedMessage, KafkaConnection } from '../src/interfaces/kafka.interface';
+import type { ConsumedMessage, KafkaConnection, MessageHandler } from '../src/interfaces/kafka.interface';
 import type { PublicKeyStore } from '../src/interfaces/jws.interface';
 import type { Logger } from '../src/interfaces/logger.interface';
 import type { PiiSecretLookupResult, PiiSecretStore } from '../src/interfaces/pii.interface';
+import type { PpaClient, PpaDeliveryResult } from '../src/interfaces/ppa.interface';
 import classificationCases from './fixtures/curated/classification-cases.json';
 import fxQuoteRejections from './fixtures/curated/fxquote-rejections.json';
 
@@ -59,6 +60,10 @@ const buildKeyStore = (): jest.Mocked<PublicKeyStore> => ({ getKey: jest.fn().mo
 const buildSecretStore = (): jest.Mocked<PiiSecretStore> => ({
   getSecret: jest.fn().mockReturnValue({ outcome: 'available', secret: Buffer.from('test-secret') }),
 });
+/** Same role again, for the PPA delivery port - real HTTP classification is `ppa.client.test.ts`'s job. Defaults to `success` so every test that does not itself exercise `plan.md` §8's offset-gate keeps its pre-Phase-5 "reaches forwarded, advances" shape unchanged. */
+const buildPpaClient = (result: PpaDeliveryResult = { outcome: 'success' }): jest.Mocked<PpaClient> => ({
+  deliver: jest.fn().mockResolvedValue(result),
+});
 
 /** Small, fast values for the tests that actually exercise timing - `plan.md` §7.1 #1's real defaults (1s/2s/4s, 10s reprobe) would make this suite slow without changing anything the tests assert. */
 const buildPiiRetryConfig = (
@@ -73,7 +78,7 @@ const buildPiiRetryConfig = (
 
 const buildBreaker = (threshold = 5): PiiCircuitBreaker => new PiiCircuitBreaker(threshold);
 
-describe('createIngestionHandler - advances the offset unconditionally, logs distinctly per outcome (plan.md §5), except pii-secret-unavailable (plan.md §7.1 #1)', () => {
+describe("createIngestionHandler - advances the offset unconditionally, logs distinctly per outcome (plan.md §5), except pii-secret-unavailable (plan.md §7.1 #1) and a forwarded record's own PPA delivery (plan.md §8)", () => {
   it('logs and advances for a forwarded record', async () => {
     const kafka = buildKafka();
     const logger = buildLogger();
@@ -84,6 +89,7 @@ describe('createIngestionHandler - advances the offset unconditionally, logs dis
       secretStore: buildSecretStore(),
       piiRetry: buildPiiRetryConfig(),
       breaker: buildBreaker(),
+      ppaClient: buildPpaClient(),
     });
     const verifySpy = jest.spyOn(jwsVerificationService, 'verifyJws').mockReturnValueOnce({ outcome: 'valid' });
 
@@ -104,6 +110,7 @@ describe('createIngestionHandler - advances the offset unconditionally, logs dis
       secretStore: buildSecretStore(),
       piiRetry: buildPiiRetryConfig(),
       breaker: buildBreaker(),
+      ppaClient: buildPpaClient(),
     });
 
     await handler({ partition: 2, offset: '76316', key: null, value: null, headers: {}, timestamp: '1' });
@@ -122,6 +129,7 @@ describe('createIngestionHandler - advances the offset unconditionally, logs dis
       secretStore: buildSecretStore(),
       piiRetry: buildPiiRetryConfig(),
       breaker: buildBreaker(),
+      ppaClient: buildPpaClient(),
     });
     const first = fxRejections[0];
     if (first === undefined) throw new Error('fixture is empty');
@@ -142,6 +150,7 @@ describe('createIngestionHandler - advances the offset unconditionally, logs dis
       secretStore: buildSecretStore(),
       piiRetry: buildPiiRetryConfig(),
       breaker: buildBreaker(),
+      ppaClient: buildPpaClient(),
     });
     const processRecordSpy = jest
       .spyOn(ingestionService, 'processRecord')
@@ -167,6 +176,7 @@ describe('createIngestionHandler - advances the offset unconditionally, logs dis
       secretStore: buildSecretStore(),
       piiRetry: buildPiiRetryConfig(),
       breaker: buildBreaker(),
+      ppaClient: buildPpaClient(),
     });
 
     await handler(toMessage(findRecord(cases, operation, action)));
@@ -185,6 +195,7 @@ describe('createIngestionHandler - advances the offset unconditionally, logs dis
       secretStore: buildSecretStore(),
       piiRetry: buildPiiRetryConfig(),
       breaker: buildBreaker(),
+      ppaClient: buildPpaClient(),
     });
     const verifySpy = jest.spyOn(jwsVerificationService, 'verifyJws').mockReturnValueOnce({ outcome: 'valid' });
 
@@ -204,6 +215,7 @@ describe('createIngestionHandler - advances the offset unconditionally, logs dis
       secretStore: buildSecretStore(),
       piiRetry: buildPiiRetryConfig(),
       breaker: buildBreaker(),
+      ppaClient: buildPpaClient(),
     });
     const verifySpy = jest.spyOn(jwsVerificationService, 'verifyJws').mockReturnValueOnce({ outcome: 'missing-signature' });
 
@@ -224,6 +236,7 @@ describe('createIngestionHandler - advances the offset unconditionally, logs dis
       secretStore: buildSecretStore(),
       piiRetry: buildPiiRetryConfig(),
       breaker: buildBreaker(),
+      ppaClient: buildPpaClient(),
     });
     const verifySpy = jest
       .spyOn(jwsVerificationService, 'verifyJws')
@@ -248,6 +261,7 @@ describe('createIngestionHandler - advances the offset unconditionally, logs dis
       secretStore: buildSecretStore(),
       piiRetry: buildPiiRetryConfig(),
       breaker: buildBreaker(),
+      ppaClient: buildPpaClient(),
     });
     const verifySpy = jest
       .spyOn(jwsVerificationService, 'verifyJws')
@@ -272,6 +286,7 @@ describe('createIngestionHandler - advances the offset unconditionally, logs dis
       secretStore: buildSecretStore(),
       piiRetry: buildPiiRetryConfig(),
       breaker: buildBreaker(),
+      ppaClient: buildPpaClient(),
     });
     const verifySpy = jest.spyOn(jwsVerificationService, 'verifyJws').mockReturnValueOnce({ outcome: 'valid' });
     const record = findRecord(cases, 'postQuotes', 'start');
@@ -297,6 +312,7 @@ describe('createIngestionHandler - advances the offset unconditionally, logs dis
       secretStore: buildSecretStore(),
       piiRetry: buildPiiRetryConfig(),
       breaker: buildBreaker(),
+      ppaClient: buildPpaClient(),
     });
     const verifySpy = jest.spyOn(jwsVerificationService, 'verifyJws').mockReturnValueOnce({ outcome: 'valid' });
     const validateSpy = jest
@@ -310,6 +326,73 @@ describe('createIngestionHandler - advances the offset unconditionally, logs dis
     verifySpy.mockRestore();
     validateSpy.mockRestore();
   });
+});
+
+/**
+ * `plan.md` §8's own checklist: "Offset advances only on HTTP 200. Nothing
+ * else." Only `success` is exercised above (`buildPpaClient`'s own
+ * default); this block is every other `PpaDeliveryResult` a forwarded
+ * envelope's own `ppaClient.deliver` call can return. Retry, the 4xx-advance
+ * exception, and the circuit breaker are separate, not-yet-built checklist
+ * items - what this block pins is only what is built so far: every
+ * non-success pauses the partition uniformly and never advances, per this
+ * function's own module comment on why that uniformity is a deliberate,
+ * temporary safety net rather than an oversight.
+ */
+describe('createIngestionHandler - the PPA delivery gate for a forwarded record (plan.md §8)', () => {
+  const buildForwardingHandler = (ppaClient: jest.Mocked<PpaClient>, kafka: MockKafka, logger: jest.Mocked<Logger>): MessageHandler => {
+    const handler = createIngestionHandler({
+      kafka,
+      logger,
+      keyStore: buildKeyStore(),
+      secretStore: buildSecretStore(),
+      piiRetry: buildPiiRetryConfig(),
+      breaker: buildBreaker(),
+      ppaClient,
+    });
+    jest.spyOn(jwsVerificationService, 'verifyJws').mockReturnValue({ outcome: 'valid' });
+    return handler;
+  };
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it('calls ppaClient.deliver with the constructed envelope and advances only on success', async () => {
+    const kafka = buildKafka();
+    const logger = buildLogger();
+    const ppaClient = buildPpaClient();
+    const handler = buildForwardingHandler(ppaClient, kafka, logger);
+
+    await handler(toMessage(findRecord(cases, 'postQuotes', 'start')));
+
+    expect(ppaClient.deliver).toHaveBeenCalledWith(expect.objectContaining({ eventType: 'QUOTE' }));
+    expect(kafka.advance).toHaveBeenCalledWith(2, '76316');
+    expect(kafka.pause).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['client-error', { outcome: 'client-error', status: 400, body: '{"error":"bad envelope"}' } as PpaDeliveryResult, 'HTTP 400'],
+    ['server-error', { outcome: 'server-error', status: 503, body: '' } as PpaDeliveryResult, 'HTTP 503'],
+    ['timeout', { outcome: 'timeout', timeoutMs: 2000 } as PpaDeliveryResult, '2000ms'],
+    ['tls-handshake-failure', { outcome: 'tls-handshake-failure', reason: 'socket hang up' } as PpaDeliveryResult, 'socket hang up'],
+    ['network-error', { outcome: 'network-error', reason: 'connect ECONNREFUSED' } as PpaDeliveryResult, 'connect ECONNREFUSED'],
+  ] as const)(
+    'on a %s delivery result: pauses the partition, never advances, and names the reason in the alert',
+    async (_kind, result, expectedText) => {
+      const kafka = buildKafka();
+      const logger = buildLogger();
+      const ppaClient = buildPpaClient(result);
+      const handler = buildForwardingHandler(ppaClient, kafka, logger);
+
+      await handler(toMessage(findRecord(cases, 'postQuotes', 'start')));
+
+      expect(kafka.advance).not.toHaveBeenCalled();
+      expect(kafka.pause).toHaveBeenCalledWith(2);
+      const [message] = logger.error.mock.calls[0] as [string];
+      expect(message).toContain(expectedText);
+    },
+  );
 });
 
 /**
@@ -373,7 +456,15 @@ describe('createIngestionHandler - PII secret retry, park, and circuit breaker (
     const config = buildPiiRetryConfig();
     // First call (the initial attempt) unavailable; every retry attempt onward available.
     const secretStore = flakySecretStore(1);
-    const handler = createIngestionHandler({ kafka, logger, keyStore: buildKeyStore(), secretStore, piiRetry: config, breaker });
+    const handler = createIngestionHandler({
+      kafka,
+      logger,
+      keyStore: buildKeyStore(),
+      secretStore,
+      piiRetry: config,
+      breaker,
+      ppaClient: buildPpaClient(),
+    });
     const verifySpy = jest.spyOn(jwsVerificationService, 'verifyJws').mockReturnValue({ outcome: 'valid' });
 
     const settled = handler(toMessage(findRecord(cases, 'postQuotes', 'start')));
@@ -392,7 +483,15 @@ describe('createIngestionHandler - PII secret retry, park, and circuit breaker (
     const breaker = buildBreaker(5);
     const config = buildPiiRetryConfig({ circuitBreakerThreshold: 5 });
     const secretStore = alwaysUnavailable();
-    const handler = createIngestionHandler({ kafka, logger, keyStore: buildKeyStore(), secretStore, piiRetry: config, breaker });
+    const handler = createIngestionHandler({
+      kafka,
+      logger,
+      keyStore: buildKeyStore(),
+      secretStore,
+      piiRetry: config,
+      breaker,
+      ppaClient: buildPpaClient(),
+    });
     const verifySpy = jest.spyOn(jwsVerificationService, 'verifyJws').mockReturnValue({ outcome: 'valid' });
 
     const settled = handler(toMessage(findRecord(cases, 'postQuotes', 'start')));
@@ -413,7 +512,15 @@ describe('createIngestionHandler - PII secret retry, park, and circuit breaker (
     const breaker = buildBreaker(1);
     const config = buildPiiRetryConfig({ circuitBreakerThreshold: 1, reprobeIntervalMs: 20 });
     const secretStore = alwaysUnavailable();
-    const handler = createIngestionHandler({ kafka, logger, keyStore: buildKeyStore(), secretStore, piiRetry: config, breaker });
+    const handler = createIngestionHandler({
+      kafka,
+      logger,
+      keyStore: buildKeyStore(),
+      secretStore,
+      piiRetry: config,
+      breaker,
+      ppaClient: buildPpaClient(),
+    });
     const verifySpy = jest.spyOn(jwsVerificationService, 'verifyJws').mockReturnValue({ outcome: 'valid' });
 
     const settled = handler(toMessage(findRecord(cases, 'postQuotes', 'start')));
@@ -442,7 +549,15 @@ describe('createIngestionHandler - PII secret retry, park, and circuit breaker (
     const config = buildPiiRetryConfig({ circuitBreakerThreshold: 1, reprobeIntervalMs: 20 });
     // Unavailable for the initial attempt + both burst retries (3 calls), available from the first reprobe onward.
     const secretStore = flakySecretStore(3);
-    const handler = createIngestionHandler({ kafka, logger, keyStore: buildKeyStore(), secretStore, piiRetry: config, breaker });
+    const handler = createIngestionHandler({
+      kafka,
+      logger,
+      keyStore: buildKeyStore(),
+      secretStore,
+      piiRetry: config,
+      breaker,
+      ppaClient: buildPpaClient(),
+    });
     const verifySpy = jest.spyOn(jwsVerificationService, 'verifyJws').mockReturnValue({ outcome: 'valid' });
 
     const settled = handler(toMessage(findRecord(cases, 'postQuotes', 'start')));
@@ -466,7 +581,15 @@ describe('createIngestionHandler - PII secret retry, park, and circuit breaker (
     const breaker = buildBreaker(5);
     const config = buildPiiRetryConfig({ circuitBreakerThreshold: 5, reprobeIntervalMs: 20 });
     const secretStore = flakySecretStore(3);
-    const handler = createIngestionHandler({ kafka, logger, keyStore: buildKeyStore(), secretStore, piiRetry: config, breaker });
+    const handler = createIngestionHandler({
+      kafka,
+      logger,
+      keyStore: buildKeyStore(),
+      secretStore,
+      piiRetry: config,
+      breaker,
+      ppaClient: buildPpaClient(),
+    });
     const verifySpy = jest.spyOn(jwsVerificationService, 'verifyJws').mockReturnValue({ outcome: 'valid' });
 
     const settled = handler(toMessage(findRecord(cases, 'postQuotes', 'start')));
@@ -499,7 +622,15 @@ describe('createIngestionHandler - PII secret retry, park, and circuit breaker (
     // reprobe below never reaches tokenizeBody at all, so it does not
     // consume one of these 3 - the count lines up with the burst alone.
     const secretStore = flakySecretStore(3);
-    const handler = createIngestionHandler({ kafka, logger, keyStore: buildKeyStore(), secretStore, piiRetry: config, breaker });
+    const handler = createIngestionHandler({
+      kafka,
+      logger,
+      keyStore: buildKeyStore(),
+      secretStore,
+      piiRetry: config,
+      breaker,
+      ppaClient: buildPpaClient(),
+    });
     const verifySpy = jest
       .spyOn(jwsVerificationService, 'verifyJws')
       .mockReturnValueOnce({ outcome: 'valid' }) // initial attempt

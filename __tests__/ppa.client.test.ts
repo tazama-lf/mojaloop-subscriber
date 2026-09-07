@@ -84,11 +84,31 @@ const failAfterConnect = (req: FakeRequest, err: NodeJS.ErrnoException, withSecu
 
 const buildLogger = (): jest.Mocked<Logger> => ({ log: jest.fn(), warn: jest.fn(), debug: jest.fn(), error: jest.fn() });
 
-const CONFIG: Pick<Configuration['ppa'], 'baseUrl' | 'clientCertPath' | 'clientKeyPath' | 'caCertPath'> = {
+const CONFIG: Pick<Configuration['ppa'], 'baseUrl' | 'timeoutMs' | 'clientCertPath' | 'clientKeyPath' | 'caCertPath'> = {
   baseUrl: 'https://ppa.internal:4443',
+  timeoutMs: 2000,
   clientCertPath: '/certs/client.crt',
   clientKeyPath: '/certs/client.key',
   caCertPath: '/certs/ca.crt',
+};
+
+/**
+ * Real `https.request` honours an aborted `signal` by emitting `'error'` on
+ * the request - this double reproduces exactly that one behaviour (nothing
+ * else `AbortSignal` does) so `deliver`'s own timeout path can be exercised
+ * without a real socket. Wired onto whatever `req` the calling test's own
+ * `https.request` mock returns, via the `options.signal` `deliver` itself
+ * passes to `https.request` - captured here, not fabricated, so a
+ * regression that stopped passing `signal` through would fail this rather
+ * than the double silently working around it.
+ */
+const withAbortReproducesError = (req: FakeRequest): void => {
+  (https.request as jest.Mock).mockImplementation((options: { signal?: AbortSignal }) => {
+    options.signal?.addEventListener('abort', () => {
+      process.nextTick(() => req.emit('error', Object.assign(new Error('This operation was aborted'), { name: 'AbortError' })));
+    });
+    return req;
+  });
 };
 
 const buildEnvelope = (eventType: EventEnvelope['eventType'] = 'QUOTE'): EventEnvelope => ({
@@ -248,5 +268,68 @@ describe('HttpsPpaClient - the PpaClient port (US-MLA-06)', () => {
     const result = await new HttpsPpaClient(CONFIG, buildLogger()).deliver(buildEnvelope());
 
     expect(result).toEqual({ outcome: 'tls-handshake-failure', reason: err.message });
+  });
+
+  /**
+   * `plan.md` §8's own checklist item: "Per-call timeout, configured
+   * independently of the retry budget." `CONFIG.timeoutMs` (2000, matching
+   * `plan.md` §8.1 #1's decided default) is the only timing value these
+   * tests depend on - `jest.advanceTimersByTimeAsync` advances fake timers
+   * past exactly that value, never a real wait.
+   */
+  describe('per-call timeout (plan.md §8)', () => {
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    it('classifies a call that never gets a response before the timeout as timeout, preserving the configured value', async () => {
+      const req = new FakeRequest();
+      withAbortReproducesError(req);
+      jest.useFakeTimers();
+
+      const resultPromise = new HttpsPpaClient(CONFIG, buildLogger()).deliver(buildEnvelope());
+      await jest.advanceTimersByTimeAsync(CONFIG.timeoutMs);
+
+      await expect(resultPromise).resolves.toEqual({ outcome: 'timeout', timeoutMs: CONFIG.timeoutMs });
+    });
+
+    it('classifies a timeout as timeout even after TCP connects - never misread as a tls-handshake-failure', async () => {
+      const req = new FakeRequest();
+      withAbortReproducesError(req);
+      withSocketLifecycle(req, 'connect');
+      jest.useFakeTimers();
+
+      const resultPromise = new HttpsPpaClient(CONFIG, buildLogger()).deliver(buildEnvelope());
+      await jest.advanceTimersByTimeAsync(CONFIG.timeoutMs);
+
+      await expect(resultPromise).resolves.toEqual({ outcome: 'timeout', timeoutMs: CONFIG.timeoutMs });
+    });
+
+    it('never fires once a response arrives in time - the timer is cleared on a genuine success, not left dangling', async () => {
+      const req = new FakeRequest();
+      respondWith(req, 200);
+      (https.request as jest.Mock).mockReturnValue(req);
+      jest.useFakeTimers();
+
+      const resultPromise = new HttpsPpaClient(CONFIG, buildLogger()).deliver(buildEnvelope());
+      await jest.advanceTimersByTimeAsync(1);
+
+      await expect(resultPromise).resolves.toEqual({ outcome: 'success' });
+      expect(jest.getTimerCount()).toBe(0);
+    });
+
+    it('never fires once an ordinary transport error arrives in time - the timer is cleared there too, not only on success', async () => {
+      const req = new FakeRequest();
+      const err = Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:4443'), { code: 'ECONNREFUSED' }) as NodeJS.ErrnoException;
+      failBeforeConnect(req, err);
+      (https.request as jest.Mock).mockReturnValue(req);
+      jest.useFakeTimers();
+
+      const resultPromise = new HttpsPpaClient(CONFIG, buildLogger()).deliver(buildEnvelope());
+      await jest.advanceTimersByTimeAsync(1);
+
+      await expect(resultPromise).resolves.toEqual({ outcome: 'network-error', reason: err.message });
+      expect(jest.getTimerCount()).toBe(0);
+    });
   });
 });

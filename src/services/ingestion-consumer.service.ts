@@ -9,6 +9,7 @@ import type { ConsumedMessage, KafkaConnection, MessageHandler } from '../interf
 import type { PublicKeyStore } from '../interfaces/jws.interface';
 import type { Logger } from '../interfaces/logger.interface';
 import type { PiiSecretStore } from '../interfaces/pii.interface';
+import type { PpaClient, PpaDeliveryResult } from '../interfaces/ppa.interface';
 
 /** `createIngestionHandler`'s own dependencies, bundled (`@typescript-eslint/max-params` - six positional arguments is exactly the kind of call site `EnvelopePipelineDeps` already models this same way, one layer down). */
 export interface IngestionHandlerDeps {
@@ -18,6 +19,7 @@ export interface IngestionHandlerDeps {
   readonly secretStore: PiiSecretStore;
   readonly piiRetry: Pick<Configuration['pii'], 'maxRetries' | 'retryBaseMs' | 'circuitBreakerThreshold' | 'reprobeIntervalMs'>;
   readonly breaker: PiiCircuitBreaker;
+  readonly ppaClient: PpaClient;
 }
 
 /**
@@ -32,17 +34,29 @@ export interface IngestionHandlerDeps {
  * (core-knowledge.md §2.6) and V10 (`plan.md` §12) settles UUID over ULID.
  *
  * **The offset is advanced unconditionally here for every outcome except
- * one.** This is still Phase 2/3's own scope for everything but PII
- * tokenization: N1 ("commit only on PPA HTTP 200", engineering-rules.md §1)
- * fully governs once Phase 5 adds delivery, and nothing else here has
- * anything to retry or pause for yet. **`pii-secret-unavailable` is the one
- * exception, ahead of Phase 5** - COMESA's fail-mode answer (`plan.md` §7.1
- * #1, gate item #1 in `continue - before phase 5.md` §2) reclassifies a
- * tokenization failure from permanent (skip once, log, advance) to
- * transient (retry, park, feed a breaker, offset withheld) - the same
- * `engineering-rules.md` §6.1 category PPA 5xx/timeout will use once Phase 5
- * builds that client, mirrored here at CCH's explicit request "for
- * consistency" rather than waiting for Phase 5 to exist.
+ * two.** N1 ("commit only on PPA HTTP 200", engineering-rules.md §1) now
+ * governs a `forwarded` outcome: `ppaClient.deliver` is called, and the
+ * offset advances only on its `success` result (`plan.md` §8's own
+ * "Offset advances only on HTTP 200. Nothing else." checklist item) -
+ * every other delivery outcome (4xx, 5xx, timeout, TLS-handshake failure,
+ * network error) pauses the partition instead, deliberately uniformly for
+ * now. **This is a real, honest gap, not an oversight**: `plan.md` §8's own
+ * checklist keeps the retry burst, the 4xx-advances exception, and the
+ * circuit breaker as separate, not-yet-built items - a paused partition
+ * here has no re-probe of its own yet (that lands with the retry/breaker
+ * item), and a 4xx pauses rather than advancing (that lands with its own
+ * item). Pausing rather than simply skipping the advance is not optional
+ * even at this intermediate stage: without it, `eachMessage` would move on
+ * to the partition's next record, and a *later* record's own successful
+ * delivery would commit an offset past this one's still-unacknowledged
+ * failure - silently losing it on a restart. `pii-secret-unavailable` is
+ * the other exception, ahead of Phase 5's own PPA equivalent - COMESA's
+ * fail-mode answer (`plan.md` §7.1 #1, gate item #1 in
+ * `continue - before phase 5.md` §2) reclassifies a tokenization failure
+ * from permanent (skip once, log, advance) to transient (retry, park, feed
+ * a breaker, offset withheld) - the same `engineering-rules.md` §6.1
+ * category PPA 5xx/timeout uses, mirrored here at CCH's explicit request
+ * "for consistency" rather than waiting for Phase 5 to exist.
  *
  * **No dedicated alert channel exists yet** (Phase 6, plan.md §9) - a
  * missing/invalid signature, or a PII secret failure, logs at `error` with
@@ -53,7 +67,7 @@ export interface IngestionHandlerDeps {
 export const createIngestionHandler =
   (deps: IngestionHandlerDeps): MessageHandler =>
   async (message: ConsumedMessage): Promise<void> => {
-    const { kafka, logger, keyStore, secretStore, piiRetry, breaker } = deps;
+    const { kafka, logger, keyStore, secretStore, piiRetry, breaker, ppaClient } = deps;
     try {
       const correlationId = randomUUID();
       const timestamp = new Date().toISOString();
@@ -73,6 +87,21 @@ export const createIngestionHandler =
           // outage of unknown duration must not block this eachMessage call,
           // which would starve kafkajs's heartbeat on this partition.
           parkAndReprobe({ attempt, message, at, kafka, logger, config: piiRetry, breaker });
+          return;
+        }
+      }
+
+      if (outcome.outcome === 'forwarded') {
+        // N1 / `plan.md` §8: "commit only on PPA HTTP 200." Retry, the
+        // 4xx-advances exception, and the circuit breaker are the next
+        // checklist items, not built here - see this function's own module
+        // comment for why every non-success pauses uniformly in the
+        // meantime rather than silently letting a later offset advance past
+        // this one's unacknowledged delivery.
+        const delivery = await ppaClient.deliver(outcome.envelope);
+        if (delivery.outcome !== 'success') {
+          logPpaDeliveryFailure(delivery, at, logger);
+          kafka.pause(message.partition);
           return;
         }
       }
@@ -331,6 +360,38 @@ const logEnvelopeSkip = (outcome: SkippedOutcome, at: string, logger: Logger): v
       // envelope-pipeline.service.ts's own comment on why this check is
       // defensive, not load-bearing.
       logger.error(`Envelope failed schema validation at ${at}: ${outcome.detail}`, undefined, 'ingestion');
+  }
+};
+
+/**
+ * Logs a non-success `PpaClient.deliver` result, preserving each outcome's
+ * own underlying reason rather than flattening to one generic message
+ * (engineering-rules.md §6.2) - a TLS-handshake failure names the
+ * handshake, a timeout names the configured budget it breached, a 4xx/5xx
+ * names the status. **Every branch here currently pauses the partition and
+ * withholds the offset** (`createIngestionHandler`'s own call site) - the
+ * distinctions this function draws are for the alert's diagnosability only;
+ * differentiating *behaviour* per outcome (4xx advancing instead, transient
+ * ones retrying before they pause) is `plan.md` §8's own next checklist
+ * items, not built here.
+ */
+const logPpaDeliveryFailure = (delivery: Exclude<PpaDeliveryResult, { outcome: 'success' }>, at: string, logger: Logger): void => {
+  switch (delivery.outcome) {
+    case 'client-error':
+      logger.error(`PPA rejected the envelope at ${at} with HTTP ${String(delivery.status)} - pausing partition`, undefined, 'ingestion');
+      return;
+    case 'server-error':
+      logger.error(`PPA returned HTTP ${String(delivery.status)} at ${at} - pausing partition`, undefined, 'ingestion');
+      return;
+    case 'timeout':
+      logger.error(`PPA did not respond within ${String(delivery.timeoutMs)}ms at ${at} - pausing partition`, undefined, 'ingestion');
+      return;
+    case 'tls-handshake-failure':
+      // R-22: names the handshake specifically, never folded into a generic 5xx message.
+      logger.error(`PPA TLS handshake failed at ${at}: ${delivery.reason} - pausing partition`, undefined, 'ingestion');
+      return;
+    case 'network-error':
+      logger.error(`PPA unreachable at ${at}: ${delivery.reason} - pausing partition`, undefined, 'ingestion');
   }
 };
 

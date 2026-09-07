@@ -18,42 +18,65 @@ import type { PpaClient, PpaDeliveryResult } from '../interfaces/ppa.interface';
  * load-balancer address, never individual replica addresses" - `deliver`
  * never takes an address as an argument.
  *
- * **Per-call timeout and the retry/park/breaker state machine are not built
- * here** - `plan.md` §8's own checklist keeps them as separate items
- * (independently configured from the retry budget, per the story's AC), and
- * this class's own job stops at "send one request, classify what came
- * back". `ingestion-consumer.service.ts` is where those get composed on top,
- * the same layering `envelope-pipeline.service.ts` (pure) versus
- * `ingestion-consumer.service.ts` (orchestration) already established.
+ * **The retry/park/breaker state machine is not built here** - `plan.md`
+ * §8's own checklist keeps it a separate item, and this class's own job
+ * stops at "send one request, classify what came back".
+ * `ingestion-consumer.service.ts` is where that gets composed on top, the
+ * same layering `envelope-pipeline.service.ts` (pure) versus
+ * `ingestion-consumer.service.ts` (orchestration) already established. The
+ * per-call timeout below IS built here, deliberately: it is this class's own
+ * "send one request" job, not the retry loop's - the same reason
+ * `classifyTransportError` (TLS-handshake vs. network error) lives here
+ * rather than one layer up.
  *
  * No `new Promise` anywhere in this class (a real, repo-wide constraint -
  * see `tools/verify-tokenization/run.ts`'s own comment on why): `once`
  * promisifies both the `'response'` and `'error'` events, raced against each
  * other so a transport failure and a genuine HTTP response are told apart
- * without a hand-rolled executor.
+ * without a hand-rolled executor. The timeout below uses the same
+ * discipline - `AbortController` plus a real `setTimeout`, not a
+ * `Promise.race` against a timer promise.
  */
 export class HttpsPpaClient implements PpaClient {
   private readonly host: string;
   private readonly port: string;
+  private readonly timeoutMs: number;
   private readonly tlsOptions: { readonly key: Buffer; readonly cert: Buffer; readonly ca: Buffer };
   private readonly logger: Logger;
 
-  constructor(config: Pick<Configuration['ppa'], 'baseUrl' | 'clientCertPath' | 'clientKeyPath' | 'caCertPath'>, logger: Logger) {
+  constructor(
+    config: Pick<Configuration['ppa'], 'baseUrl' | 'timeoutMs' | 'clientCertPath' | 'clientKeyPath' | 'caCertPath'>,
+    logger: Logger,
+  ) {
     this.logger = logger;
     const url = new URL(config.baseUrl);
     this.host = url.hostname;
     this.port = url.port;
+    this.timeoutMs = config.timeoutMs;
     this.tlsOptions = {
       key: readFileSync(config.clientKeyPath),
       cert: readFileSync(config.clientCertPath),
       ca: readFileSync(config.caCertPath),
     };
-    this.logger.debug(`PPA client configured for ${this.host}:${this.port}`, 'ppa');
+    this.logger.debug(`PPA client configured for ${this.host}:${this.port}, ${String(this.timeoutMs)}ms per-call timeout`, 'ppa');
   }
 
   async deliver(envelope: EventEnvelope): Promise<PpaDeliveryResult> {
     const path = resolvePpaEndpoint(envelope.eventType);
     const body = JSON.stringify(envelope);
+
+    // `AbortController` rather than `req.setTimeout`/a socket-idle timer:
+    // this needs to bound the *whole* call (connect + handshake + wait for
+    // response + drain the body), not just idle time on an already-open
+    // socket, and to do so with one signal `https.request` itself honours -
+    // see `stage.timedOut` below for why the fired-or-not distinction is
+    // tracked directly rather than re-derived from the resulting error.
+    const stage: ConnectionStage = { tcpConnected: false, timedOut: false };
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      stage.timedOut = true;
+      controller.abort();
+    }, this.timeoutMs);
 
     const req = https.request({
       host: this.host,
@@ -61,6 +84,7 @@ export class HttpsPpaClient implements PpaClient {
       path,
       method: 'POST',
       headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) },
+      signal: controller.signal,
       ...this.tlsOptions,
     });
 
@@ -69,7 +93,6 @@ export class HttpsPpaClient implements PpaClient {
     // code/message - see `classifyTransportError`'s own comment for why this
     // is the one reliable signal available here, and why `'secureConnect'`
     // (tried first) is not.
-    const stage: ConnectionStage = { tcpConnected: false };
     req.on('socket', (socket) => {
       socket.once('connect', () => {
         stage.tcpConnected = true;
@@ -79,7 +102,6 @@ export class HttpsPpaClient implements PpaClient {
     req.write(body);
     req.end();
 
-    let res: IncomingMessage;
     try {
       // `events.once()`'s own documented behaviour: waiting for one event on
       // an `EventEmitter` also installs an internal 'error' listener, and
@@ -90,22 +112,37 @@ export class HttpsPpaClient implements PpaClient {
       // second explicit `once(..., 'error')` competes with this same
       // built-in listener, and whichever `once()` call loses the race still
       // rejects on its own, unhandled, since only the winner is awaited).
+      // A timeout firing mid-wait aborts `req`, which surfaces here as this
+      // same `'error'` - caught below, not raced separately.
       const args = (await once(req, 'response')) as unknown[];
-      res = args[0] as IncomingMessage;
-    } catch (err) {
-      return classifyTransportError(err as NodeJS.ErrnoException, stage);
-    }
+      const res = args[0] as IncomingMessage;
 
-    const chunks: Buffer[] = [];
-    for await (const chunk of res as AsyncIterable<Buffer>) {
-      chunks.push(chunk);
+      const chunks: Buffer[] = [];
+      // The timeout stays armed across the body drain too, not just the
+      // wait for headers - `for await` throws the same abort-driven error
+      // here if the timeout fires mid-body, caught by the same branch below.
+      for await (const chunk of res as AsyncIterable<Buffer>) {
+        chunks.push(chunk);
+      }
+      return classifyHttpStatus(res.statusCode ?? HTTP_STATUS_UNKNOWN, Buffer.concat(chunks).toString());
+    } catch (err) {
+      // `stage.timedOut` - set by this method's own timer callback, not
+      // re-derived from `err`'s code/message - is what tells a genuine
+      // timeout apart from every other transport failure `classifyTransportError`
+      // already handles; the same "track the signal directly, don't parse
+      // the error" discipline `classifyTransportError`'s own comment
+      // explains for TLS-handshake classification.
+      if (stage.timedOut) return { outcome: 'timeout', timeoutMs: this.timeoutMs };
+      return classifyTransportError(err as NodeJS.ErrnoException, stage);
+    } finally {
+      clearTimeout(timer);
     }
-    return classifyHttpStatus(res.statusCode ?? HTTP_STATUS_UNKNOWN, Buffer.concat(chunks).toString());
   }
 }
 
 interface ConnectionStage {
   tcpConnected: boolean;
+  timedOut: boolean;
 }
 
 const HTTP_STATUS_UNKNOWN = 0;

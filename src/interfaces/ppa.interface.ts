@@ -34,7 +34,22 @@ export type PpaDeliveryResult =
    */
   | { readonly outcome: 'tls-handshake-failure'; readonly reason: string }
   /** Anything else at the transport level - connection refused, DNS failure, a reset outside a TLS handshake. */
-  | { readonly outcome: 'network-error'; readonly reason: string };
+  | { readonly outcome: 'network-error'; readonly reason: string }
+  /**
+   * The per-call timeout (`plan.md` §8's own checklist item, configured
+   * independently from the retry budget - `PpaConfig.timeoutMs`) was
+   * breached before a response arrived. Its own outcome, not folded into
+   * `server-error` or `network-error`, for the same reason
+   * `tls-handshake-failure` is its own outcome above: engineering-rules.md
+   * §6.2 ("preserve the underlying reason; never flatten to a generic
+   * message") and the story's own AC ("the call is treated as a timeout/5xx
+   * if the timeout is breached") both call for a timeout to stay
+   * diagnosable as *itself* in the alert, even though - like a TLS handshake
+   * failure - it is fed into the same transient retry/breaker path as an
+   * ordinary 5xx (US-MLA-06's own AC; the caller's decision, not this
+   * port's classification).
+   */
+  | { readonly outcome: 'timeout'; readonly timeoutMs: number };
 
 export interface PpaClient {
   deliver: (envelope: EventEnvelope) => Promise<PpaDeliveryResult>;

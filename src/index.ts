@@ -5,10 +5,12 @@ import { createHttpServer } from './clients/fastify.client';
 import { KafkaClient } from './clients/kafka.client';
 import { LoggerService } from './clients/logger.client';
 import { FilePiiSecretClient } from './clients/pii-secret.client';
+import { HttpsPpaClient } from './clients/ppa.client';
 import { FilePublicKeyStoreClient } from './clients/public-key-store.client';
 import type { Configuration } from './interfaces/config.interface';
 import type { KafkaConnection } from './interfaces/kafka.interface';
 import type { Logger } from './interfaces/logger.interface';
+import type { PpaClient } from './interfaces/ppa.interface';
 import { loadConfiguration } from './services/config.service';
 import { createHealthProvider, resolveKafkaReadiness, resolvePiiSecretReadiness } from './services/health.service';
 import { createIngestionHandler } from './services/ingestion-consumer.service';
@@ -39,6 +41,7 @@ interface Service {
   keyStore: FilePublicKeyStoreClient;
   secretStore: FilePiiSecretClient;
   piiBreaker: PiiCircuitBreaker;
+  ppaClient: PpaClient;
 }
 
 const build = (): Service => {
@@ -63,6 +66,10 @@ const build = (): Service => {
   // why a single shared counter is the correct model for this specific
   // failure domain.
   const piiBreaker = new PiiCircuitBreaker(config.pii.circuitBreakerThreshold);
+  // US-MLA-06: built once here, same composition-root discipline as every
+  // other client above - certs and `baseUrl` are read/parsed once at
+  // construction, never per call (`ppa.client.ts`'s own comment).
+  const ppaClient = new HttpsPpaClient(config.ppa, logger);
 
   const health = createHealthProvider(
     config.functionName,
@@ -70,7 +77,7 @@ const build = (): Service => {
     () => resolvePiiSecretReadiness(secretStore.getSecret().outcome === 'available'),
   );
 
-  return { config, logger, server: createHttpServer(health), kafka, keyStore, secretStore, piiBreaker };
+  return { config, logger, server: createHttpServer(health), kafka, keyStore, secretStore, piiBreaker, ppaClient };
 };
 
 /**
@@ -104,6 +111,7 @@ const connectKafka = async (service: Service): Promise<void> => {
         secretStore: service.secretStore,
         piiRetry: service.config.pii,
         breaker: service.piiBreaker,
+        ppaClient: service.ppaClient,
       }),
     );
   } catch (err) {
