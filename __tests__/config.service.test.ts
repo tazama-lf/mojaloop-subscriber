@@ -41,15 +41,18 @@ describe('loadConfiguration', () => {
       expect(loadConfiguration({}).kafka.auditTopic).toBe('topic-event-audit');
     });
 
-    it('defaults the PPA delivery placeholders', () => {
+    it("defaults PPA delivery to plan.md §8.1's decided values, addressing the local ppa-stub's own mTLS port, with its own local-harness mTLS identity", () => {
       const { ppa } = loadConfiguration({});
 
       expect(ppa).toEqual({
-        baseUrl: 'https://localhost:3002',
-        timeoutMs: 5000,
+        baseUrl: 'https://localhost:4443',
+        timeoutMs: 2000,
         maxRetries: 3,
         retryBaseMs: 1000,
         reprobeIntervalMs: 10_000,
+        clientCertPath: 'tools/ppa-stub/certs/client.crt',
+        clientKeyPath: 'tools/ppa-stub/certs/client.key',
+        caCertPath: 'tools/ppa-stub/certs/ca.crt',
       });
     });
 
@@ -89,6 +92,9 @@ describe('loadConfiguration', () => {
         PPA_MAX_RETRIES: '5',
         PPA_RETRY_BASE_MS: '250',
         PPA_REPROBE_INTERVAL_MS: '30000',
+        PPA_CLIENT_CERT_PATH: '/mnt/ppa-mtls/client.crt',
+        PPA_CLIENT_KEY_PATH: '/mnt/ppa-mtls/client.key',
+        PPA_CA_CERT_PATH: '/mnt/ppa-mtls/ca.crt',
         JWS_PUBLIC_KEY_DIR: '/mnt/dfsp-keys',
         PII_SECRET_PATH: '/mnt/secrets/pii.key',
         PII_MAX_RETRIES: '4',
@@ -110,6 +116,9 @@ describe('loadConfiguration', () => {
       expect(config.ppa.maxRetries).toBe(5);
       expect(config.ppa.retryBaseMs).toBe(250);
       expect(config.ppa.reprobeIntervalMs).toBe(30_000);
+      expect(config.ppa.clientCertPath).toBe('/mnt/ppa-mtls/client.crt');
+      expect(config.ppa.clientKeyPath).toBe('/mnt/ppa-mtls/client.key');
+      expect(config.ppa.caCertPath).toBe('/mnt/ppa-mtls/ca.crt');
       expect(config.jws.publicKeyDir).toBe('/mnt/dfsp-keys');
       expect(config.pii.secretPath).toBe('/mnt/secrets/pii.key');
       expect(config.pii.maxRetries).toBe(4);

@@ -12,7 +12,8 @@ import type { Configuration } from '../interfaces/config.interface';
 const DEFAULT_PORT = 3001;
 const MIN_PORT = 1;
 const MAX_PORT = 65_535;
-const DEFAULT_PPA_TIMEOUT_MS = 5000;
+/** `plan.md` §8.1 #1's decided default, replacing the scaffolding-era 5000ms placeholder - still not formally agreed with CCH/Paysys (FSD Open Item #1), but this is the default to build against. */
+const DEFAULT_PPA_TIMEOUT_MS = 2000;
 const DEFAULT_PPA_MAX_RETRIES = 3;
 const DEFAULT_PPA_RETRY_BASE_MS = 1000;
 const DEFAULT_PPA_REPROBE_INTERVAL_MS = 10_000;
@@ -116,12 +117,24 @@ const loadKafka = (env: Environment): Configuration['kafka'] => {
   };
 };
 
+/**
+ * `baseUrl`'s default now matches `tools/ppa-stub`'s own `DEFAULT_MTLS_PORT`
+ * (4443) - the placeholder `3002` predates this phase ever building a client
+ * that actually connects anywhere, and pointing it at a port nothing listens
+ * on would fail every local run for no reason. The three cert paths are
+ * MLA's own local-harness mTLS identity, generated via `npm run certs:generate`
+ * (`tools/ppa-stub/scripts/generate-certs.sh`) - not a production location,
+ * same posture as `JWS_PUBLIC_KEY_DIR`'s and `PII_SECRET_PATH`'s own defaults.
+ */
 const loadPpa = (env: Environment): Configuration['ppa'] => ({
-  baseUrl: readString(env, 'PPA_BASE_URL', 'https://localhost:3002'),
+  baseUrl: readString(env, 'PPA_BASE_URL', 'https://localhost:4443'),
   timeoutMs: readNumber(env, 'PPA_TIMEOUT_MS', DEFAULT_PPA_TIMEOUT_MS),
   maxRetries: readNumber(env, 'PPA_MAX_RETRIES', DEFAULT_PPA_MAX_RETRIES),
   retryBaseMs: readNumber(env, 'PPA_RETRY_BASE_MS', DEFAULT_PPA_RETRY_BASE_MS),
   reprobeIntervalMs: readNumber(env, 'PPA_REPROBE_INTERVAL_MS', DEFAULT_PPA_REPROBE_INTERVAL_MS),
+  clientCertPath: readString(env, 'PPA_CLIENT_CERT_PATH', 'tools/ppa-stub/certs/client.crt'),
+  clientKeyPath: readString(env, 'PPA_CLIENT_KEY_PATH', 'tools/ppa-stub/certs/client.key'),
+  caCertPath: readString(env, 'PPA_CA_CERT_PATH', 'tools/ppa-stub/certs/ca.crt'),
 });
 
 /** US-MLA-05: no default that silently points at a real secret path - `tools/dfsp-keys/store` is this repo's own local-harness directory, not a production location. */

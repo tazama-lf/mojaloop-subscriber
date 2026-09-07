@@ -1,0 +1,252 @@
+// SPDX-License-Identifier: Apache-2.0
+import { EventEmitter } from 'node:events';
+import * as https from 'node:https';
+import { HttpsPpaClient } from '../src/clients/ppa.client';
+import type { Configuration } from '../src/interfaces/config.interface';
+import type { EventEnvelope } from '../src/interfaces/event-envelope.interface';
+import type { Logger } from '../src/interfaces/logger.interface';
+
+jest.mock('node:https');
+jest.mock('node:fs', () => ({ readFileSync: jest.fn(() => Buffer.from('fake-cert-material')) }));
+
+/**
+ * A `req` double: a plain `EventEmitter` (real `once(req, 'response'/'error')`
+ * calls from the client under test attach real listeners to it) plus the two
+ * methods `deliver` calls directly. Emission is deferred a tick past
+ * `write`/`end` - `HttpsPpaClient.deliver` calls `once(...)` for both events
+ * only *after* `req.end()` returns, so a synchronous emit inside `end()`
+ * would fire before any listener exists and be silently missed. This
+ * mirrors the real `https.ClientRequest`'s own async event timing, not a
+ * test-only workaround.
+ */
+class FakeRequest extends EventEmitter {
+  write = jest.fn();
+  end = jest.fn();
+}
+
+/** A `net.Socket`/`tls.TLSSocket` double - just enough to emit `'connect'` and `'secureConnect'` at whatever point a given scenario needs. */
+class FakeSocket extends EventEmitter {}
+
+interface FakeResponse extends EventEmitter {
+  statusCode: number;
+}
+
+const buildFakeResponse = (statusCode: number, body = ''): FakeResponse => {
+  const res = new EventEmitter() as FakeResponse;
+  res.statusCode = statusCode;
+  // `deliver` drains `res` via `for await...of` (async-iterable protocol),
+  // which Node's own `IncomingMessage` supports as a `Readable`. `EventEmitter`
+  // does not implement `Symbol.asyncIterator` on its own, so it is added
+  // directly here rather than pulling in a real `Readable` for one field.
+  (res as unknown as { [Symbol.asyncIterator]: () => AsyncIterator<Buffer> })[Symbol.asyncIterator] = async function* () {
+    if (body !== '') yield Buffer.from(body);
+  };
+  return res;
+};
+
+/**
+ * Emits `'socket'` on `write()` (the earliest point `deliver`'s own
+ * `req.on('socket', ...)` listener is guaranteed already attached), then the
+ * given socket-lifecycle events on the next tick - guaranteed to run before
+ * `end()`'s own nextTick-deferred response/error, since `write()` runs
+ * before `end()` and Node's nextTick queue is FIFO.
+ */
+const withSocketLifecycle = (req: FakeRequest, ...socketEvents: string[]): void => {
+  const socket = new FakeSocket();
+  req.write.mockImplementation(() => {
+    req.emit('socket', socket);
+    process.nextTick(() => {
+      socketEvents.forEach((event) => socket.emit(event));
+    });
+  });
+};
+
+const respondWith = (req: FakeRequest, statusCode: number, body = ''): void => {
+  req.end.mockImplementation(() => {
+    process.nextTick(() => req.emit('response', buildFakeResponse(statusCode, body)));
+  });
+};
+
+/** TCP never connects - `ECONNREFUSED`, DNS failure, host unreachable. No socket lifecycle events at all. */
+const failBeforeConnect = (req: FakeRequest, err: NodeJS.ErrnoException): void => {
+  req.end.mockImplementation(() => {
+    process.nextTick(() => req.emit('error', err));
+  });
+};
+
+/** TCP connects, then a failure arrives before any HTTP response - optionally with `'secureConnect'` also having fired first (see the test using `withSecureConnect: true`; both are classified identically, deliberately - see `classifyTransportError`'s own comment for why). */
+const failAfterConnect = (req: FakeRequest, err: NodeJS.ErrnoException, withSecureConnect = false): void => {
+  withSocketLifecycle(req, ...(withSecureConnect ? ['connect', 'secureConnect'] : ['connect']));
+  req.end.mockImplementation(() => {
+    process.nextTick(() => req.emit('error', err));
+  });
+};
+
+const buildLogger = (): jest.Mocked<Logger> => ({ log: jest.fn(), warn: jest.fn(), debug: jest.fn(), error: jest.fn() });
+
+const CONFIG: Pick<Configuration['ppa'], 'baseUrl' | 'clientCertPath' | 'clientKeyPath' | 'caCertPath'> = {
+  baseUrl: 'https://ppa.internal:4443',
+  clientCertPath: '/certs/client.crt',
+  clientKeyPath: '/certs/client.key',
+  caCertPath: '/certs/ca.crt',
+};
+
+const buildEnvelope = (eventType: EventEnvelope['eventType'] = 'QUOTE'): EventEnvelope => ({
+  msgType: 'request',
+  eventType,
+  id: 'quote-1',
+  correlationId: 'corr-1',
+  'fspiop-source': 'test-zmw-dfsp',
+  'fspiop-destination': 'test-mwk-dfsp',
+  body: { amount: { amount: '10', currency: 'ZMW' } },
+  timestamp: '2026-09-04T00:00:00.000Z',
+});
+
+describe('HttpsPpaClient - the PpaClient port (US-MLA-06)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it('reads its mTLS identity once, at construction, never per call', () => {
+    const fsModule = jest.requireMock<{ readFileSync: jest.Mock }>('node:fs');
+    new HttpsPpaClient(CONFIG, buildLogger());
+
+    expect(fsModule.readFileSync).toHaveBeenCalledTimes(3);
+    expect(fsModule.readFileSync).toHaveBeenCalledWith('/certs/client.key');
+    expect(fsModule.readFileSync).toHaveBeenCalledWith('/certs/client.crt');
+    expect(fsModule.readFileSync).toHaveBeenCalledWith('/certs/ca.crt');
+  });
+
+  it('addresses PPA via one stable host/port parsed from baseUrl, never per-call', async () => {
+    const req = new FakeRequest();
+    respondWith(req, 200);
+    (https.request as jest.Mock).mockReturnValue(req);
+
+    await new HttpsPpaClient(CONFIG, buildLogger()).deliver(buildEnvelope());
+
+    expect(https.request).toHaveBeenCalledWith(expect.objectContaining({ host: 'ppa.internal', port: '4443', method: 'POST' }));
+  });
+
+  it.each([
+    ['QUOTE', '/QUOTES'],
+    ['FXQUOTE', '/FXQUOTES'],
+    ['TRANSFER', '/TRANSFERS'],
+    ['FXTRANSFER', '/FXTRANSFERS'],
+  ] as const)('POSTs a %s envelope to %s, per the routing table', async (eventType, path) => {
+    const req = new FakeRequest();
+    respondWith(req, 200);
+    (https.request as jest.Mock).mockReturnValue(req);
+
+    await new HttpsPpaClient(CONFIG, buildLogger()).deliver(buildEnvelope(eventType));
+
+    expect(https.request).toHaveBeenCalledWith(expect.objectContaining({ path }));
+    expect(req.write).toHaveBeenCalledWith(JSON.stringify(buildEnvelope(eventType)));
+  });
+
+  it('classifies HTTP 200 as success', async () => {
+    const req = new FakeRequest();
+    respondWith(req, 200);
+    (https.request as jest.Mock).mockReturnValue(req);
+
+    const result = await new HttpsPpaClient(CONFIG, buildLogger()).deliver(buildEnvelope());
+
+    expect(result).toEqual({ outcome: 'success' });
+  });
+
+  it('classifies a 4xx as client-error, carrying the status and body', async () => {
+    const req = new FakeRequest();
+    respondWith(req, 400, '{"error":"schema validation failed"}');
+    (https.request as jest.Mock).mockReturnValue(req);
+
+    const result = await new HttpsPpaClient(CONFIG, buildLogger()).deliver(buildEnvelope());
+
+    expect(result).toEqual({ outcome: 'client-error', status: 400, body: '{"error":"schema validation failed"}' });
+  });
+
+  it('classifies a 5xx as server-error, carrying the status and body', async () => {
+    const req = new FakeRequest();
+    respondWith(req, 503, '{"error":"ppa-stub fault injection: 503"}');
+    (https.request as jest.Mock).mockReturnValue(req);
+
+    const result = await new HttpsPpaClient(CONFIG, buildLogger()).deliver(buildEnvelope());
+
+    expect(result).toEqual({ outcome: 'server-error', status: 503, body: '{"error":"ppa-stub fault injection: 503"}' });
+  });
+
+  it('classifies an unexpected status (neither 200 nor 4xx/5xx) as server-error - defensive, ppa-stub never sends this', async () => {
+    const req = new FakeRequest();
+    respondWith(req, 302);
+    (https.request as jest.Mock).mockReturnValue(req);
+
+    const result = await new HttpsPpaClient(CONFIG, buildLogger()).deliver(buildEnvelope());
+
+    expect(result).toEqual({ outcome: 'server-error', status: 302, body: '' });
+  });
+
+  it('falls back to status 0 (never 200, never 4xx/5xx) if Node ever reports no statusCode at all - a defensive branch `IncomingMessage` should never actually leave unset', async () => {
+    const req = new FakeRequest();
+    req.end.mockImplementation(() => {
+      process.nextTick(() => req.emit('response', buildFakeResponse(undefined as unknown as number)));
+    });
+    (https.request as jest.Mock).mockReturnValue(req);
+
+    const result = await new HttpsPpaClient(CONFIG, buildLogger()).deliver(buildEnvelope());
+
+    expect(result).toEqual({ outcome: 'server-error', status: 0, body: '' });
+  });
+
+  /**
+   * Live-verified against a real `ppa-stub` (`rejectUnauthorized: true`)
+   * with a genuinely untrusted client cert, in two rounds:
+   *
+   * 1. A first version matched `err.code`/`err.message` against known
+   *    TLS/OpenSSL patterns. It missed the live case entirely - the server
+   *    just resets the socket on an unauthorized client cert, surfacing to
+   *    Node as a bare `ECONNRESET` / "socket hang up" with **no TLS-specific
+   *    wording anywhere** in the code or message.
+   * 2. A second version classified on whether `'secureConnect'` fired before
+   *    the error. Live-verification showed this was *also* wrong: Node's
+   *    server completes the cryptographic handshake (so `'secureConnect'`
+   *    fires client-side) and only *then* checks `rejectUnauthorized`,
+   *    resetting the socket immediately after if unauthorized - so
+   *    `'secureConnect'` firing is not proof the client's certificate was
+   *    ever accepted.
+   *
+   * These tests pin the actual, live-verified replacement: classified on
+   * whether TCP ever connected, full stop - using errors with deliberately
+   * uninformative text/codes throughout, so a regression back to either
+   * earlier approach would fail them.
+   */
+  it('classifies a failure before TCP ever connects as network-error - nothing was ever there to reject a certificate', async () => {
+    const req = new FakeRequest();
+    const err = Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:4443'), { code: 'ECONNREFUSED' }) as NodeJS.ErrnoException;
+    failBeforeConnect(req, err);
+    (https.request as jest.Mock).mockReturnValue(req);
+
+    const result = await new HttpsPpaClient(CONFIG, buildLogger()).deliver(buildEnvelope());
+
+    expect(result).toEqual({ outcome: 'network-error', reason: err.message });
+  });
+
+  it('classifies a failure after TCP connects (secureConnect never fired) as tls-handshake-failure, preserving the reason (R-22) - even with a generic ECONNRESET/"socket hang up" carrying no TLS-specific text at all', async () => {
+    const req = new FakeRequest();
+    const err = Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' }) as NodeJS.ErrnoException;
+    failAfterConnect(req, err);
+    (https.request as jest.Mock).mockReturnValue(req);
+
+    const result = await new HttpsPpaClient(CONFIG, buildLogger()).deliver(buildEnvelope());
+
+    expect(result).toEqual({ outcome: 'tls-handshake-failure', reason: err.message });
+  });
+
+  it('classifies a failure after TCP connects as tls-handshake-failure EVEN when secureConnect also fired first - the exact live-verified shape of a real rejected client cert, where secureConnect is not proof of acceptance', async () => {
+    const req = new FakeRequest();
+    const err = Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' }) as NodeJS.ErrnoException;
+    failAfterConnect(req, err, true);
+    (https.request as jest.Mock).mockReturnValue(req);
+
+    const result = await new HttpsPpaClient(CONFIG, buildLogger()).deliver(buildEnvelope());
+
+    expect(result).toEqual({ outcome: 'tls-handshake-failure', reason: err.message });
+  });
+});

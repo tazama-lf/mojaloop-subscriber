@@ -21,9 +21,16 @@ export interface KafkaConfig {
 }
 
 /**
- * Delivery configuration. No PPA client exists yet - delivery is Phase 5
- * (plan.md §8); every value here is a placeholder, and the timeouts are FSD
- * Open Item #1, not agreed (plan.md §13.2).
+ * Delivery configuration (US-MLA-06/07, Phase 5, `plan.md` §8). `baseUrl` is
+ * the single stable service name/load-balancer address the story requires -
+ * never an individual replica address (core-knowledge.md §3.4). The three
+ * cert paths are MLA's own mTLS identity for talking to PPA - distinct from
+ * `JwsConfig.publicKeyDir` (verifying a *DFSP's* signature) and
+ * `PiiConfig.secretPath` (tokenization); no default here points at a real
+ * production location, only at this repo's own local-harness certs
+ * (`tools/ppa-stub/certs/`, generated via `npm run certs:generate`). The
+ * timeout is FSD Open Item #1, not formally agreed (`plan.md` §13.2) - built
+ * against the decided default, `plan.md` §8.1 #1.
  */
 export interface PpaConfig {
   baseUrl: string;
@@ -31,6 +38,12 @@ export interface PpaConfig {
   maxRetries: number;
   retryBaseMs: number;
   reprobeIntervalMs: number;
+  /** MLA's own client certificate, presented to PPA during the mTLS handshake. */
+  clientCertPath: string;
+  /** The private key matching `clientCertPath`. */
+  clientKeyPath: string;
+  /** The CA certificate MLA trusts PPA's server certificate against. */
+  caCertPath: string;
 }
 
 /**
