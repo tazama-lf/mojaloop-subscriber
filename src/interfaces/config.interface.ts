@@ -37,6 +37,8 @@ export interface PpaConfig {
   timeoutMs: number;
   maxRetries: number;
   retryBaseMs: number;
+  /** Consecutive failures, per partition, before that partition's own `PpaCircuitBreaker` counter trips (`plan.md` §8.1 #2's decided default, 5). */
+  circuitBreakerThreshold: number;
   reprobeIntervalMs: number;
   /** MLA's own client certificate, presented to PPA during the mTLS handshake. */
   clientCertPath: string;
@@ -82,7 +84,7 @@ export interface PiiConfig {
   maxRetries: number;
   /** Base backoff in ms for the exponential 1×/2×/4× sequence, before genuinely random jitter is added. Mirrors `PpaConfig.retryBaseMs`'s default (1000). */
   retryBaseMs: number;
-  /** Consecutive failures (burst exhaustion or a parked reprobe) before the breaker trips. Mirrors `PpaConfig`'s recommended default (5, `plan.md` §8.1 #2) — this port has no config field of its own yet since Phase 5 hasn't built the PPA breaker. */
+  /** Consecutive failures (burst exhaustion or a parked reprobe) before the breaker trips. Mirrors `PpaConfig.circuitBreakerThreshold`'s own default (5, `plan.md` §8.1 #2) — scoped process-wide here versus per-partition there (`circuit-breaker.service.ts`'s own comment on why), configured independently regardless. */
   circuitBreakerThreshold: number;
   /** How often a parked event is reprobed once the initial retry burst is exhausted. Mirrors `PpaConfig.reprobeIntervalMs`'s default (10000). */
   reprobeIntervalMs: number;

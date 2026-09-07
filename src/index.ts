@@ -13,8 +13,9 @@ import type { Logger } from './interfaces/logger.interface';
 import type { PpaClient } from './interfaces/ppa.interface';
 import { loadConfiguration } from './services/config.service';
 import { createHealthProvider, resolveKafkaReadiness, resolvePiiSecretReadiness } from './services/health.service';
+import { CircuitBreaker } from './services/circuit-breaker.service';
 import { createIngestionHandler } from './services/ingestion-consumer.service';
-import { PiiCircuitBreaker } from './services/pii-circuit-breaker.service';
+import { PpaCircuitBreaker } from './services/ppa-circuit-breaker.service';
 
 /**
  * Composition root: reads configuration, builds the clients, injects them, and
@@ -40,8 +41,9 @@ interface Service {
   kafka?: KafkaConnection;
   keyStore: FilePublicKeyStoreClient;
   secretStore: FilePiiSecretClient;
-  piiBreaker: PiiCircuitBreaker;
+  piiBreaker: CircuitBreaker;
   ppaClient: PpaClient;
+  ppaBreaker: PpaCircuitBreaker;
 }
 
 const build = (): Service => {
@@ -62,14 +64,18 @@ const build = (): Service => {
   // `plan.md` §7.1 #1 (gate item #1): one breaker, built once here and
   // injected - same composition-root discipline as `keyStore`/`secretStore`
   // above, not a module-level singleton. Deliberately process-wide, not
-  // per-partition - see `pii-circuit-breaker.service.ts`'s own comment for
-  // why a single shared counter is the correct model for this specific
-  // failure domain.
-  const piiBreaker = new PiiCircuitBreaker(config.pii.circuitBreakerThreshold);
+  // per-partition - see `circuit-breaker.service.ts`'s own comment for why
+  // a single shared counter is the correct model for this specific failure
+  // domain, unlike `ppaBreaker` below.
+  const piiBreaker = new CircuitBreaker(config.pii.circuitBreakerThreshold);
   // US-MLA-06: built once here, same composition-root discipline as every
   // other client above - certs and `baseUrl` are read/parsed once at
   // construction, never per call (`ppa.client.ts`'s own comment).
   const ppaClient = new HttpsPpaClient(config.ppa, logger);
+  // `plan.md` §8: one breaker, built once here and injected - deliberately
+  // per-partition (`ppa-circuit-breaker.service.ts`'s own comment), unlike
+  // `piiBreaker` above.
+  const ppaBreaker = new PpaCircuitBreaker(config.ppa.circuitBreakerThreshold);
 
   const health = createHealthProvider(
     config.functionName,
@@ -77,7 +83,7 @@ const build = (): Service => {
     () => resolvePiiSecretReadiness(secretStore.getSecret().outcome === 'available'),
   );
 
-  return { config, logger, server: createHttpServer(health), kafka, keyStore, secretStore, piiBreaker, ppaClient };
+  return { config, logger, server: createHttpServer(health), kafka, keyStore, secretStore, piiBreaker, ppaClient, ppaBreaker };
 };
 
 /**
@@ -113,6 +119,7 @@ const connectKafka = async (service: Service): Promise<void> => {
         breaker: service.piiBreaker,
         ppaClient: service.ppaClient,
         ppaRetry: service.config.ppa,
+        ppaBreaker: service.ppaBreaker,
       }),
     );
   } catch (err) {

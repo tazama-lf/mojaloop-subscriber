@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-import { PiiCircuitBreaker } from '../src/services/pii-circuit-breaker.service';
+import { CircuitBreaker } from '../src/services/circuit-breaker.service';
 
-describe('PiiCircuitBreaker - shared, process-wide consecutive-failure state (plan.md §7.1 #1)', () => {
+describe('CircuitBreaker - consecutive-failure state, scope decided by its owner (plan.md §7.1 #1 / §8)', () => {
   it('does not trip below the threshold', () => {
-    const breaker = new PiiCircuitBreaker(3);
+    const breaker = new CircuitBreaker(3);
 
     const first = breaker.recordFailure();
     const second = breaker.recordFailure();
@@ -13,7 +13,7 @@ describe('PiiCircuitBreaker - shared, process-wide consecutive-failure state (pl
   });
 
   it('trips exactly on the threshold - justTripped true only on that one transition', () => {
-    const breaker = new PiiCircuitBreaker(2);
+    const breaker = new CircuitBreaker(2);
 
     const first = breaker.recordFailure();
     const second = breaker.recordFailure();
@@ -23,7 +23,7 @@ describe('PiiCircuitBreaker - shared, process-wide consecutive-failure state (pl
   });
 
   it('stays tripped on further failures, but never reports justTripped again', () => {
-    const breaker = new PiiCircuitBreaker(1);
+    const breaker = new CircuitBreaker(1);
 
     breaker.recordFailure(); // trips here
     const second = breaker.recordFailure();
@@ -34,13 +34,13 @@ describe('PiiCircuitBreaker - shared, process-wide consecutive-failure state (pl
   });
 
   it('a single threshold of 1 trips on the very first failure', () => {
-    const breaker = new PiiCircuitBreaker(1);
+    const breaker = new CircuitBreaker(1);
 
     expect(breaker.recordFailure()).toEqual({ consecutiveFailures: 1, justTripped: true, tripped: true });
   });
 
   it('recordSuccess resets the counter and reports justRecovered only when it had actually tripped', () => {
-    const breaker = new PiiCircuitBreaker(2);
+    const breaker = new CircuitBreaker(2);
 
     expect(breaker.recordSuccess()).toEqual({ justRecovered: false });
 
@@ -51,7 +51,7 @@ describe('PiiCircuitBreaker - shared, process-wide consecutive-failure state (pl
   });
 
   it('a reset breaker requires a full new run of consecutive failures to trip again', () => {
-    const breaker = new PiiCircuitBreaker(2);
+    const breaker = new CircuitBreaker(2);
 
     breaker.recordFailure();
     breaker.recordFailure(); // trips
@@ -63,7 +63,7 @@ describe('PiiCircuitBreaker - shared, process-wide consecutive-failure state (pl
   });
 
   it('a success partway through a run (never having tripped) resets to zero, not to one below threshold', () => {
-    const breaker = new PiiCircuitBreaker(3);
+    const breaker = new CircuitBreaker(3);
 
     breaker.recordFailure();
     breaker.recordSuccess();

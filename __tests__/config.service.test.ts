@@ -49,6 +49,7 @@ describe('loadConfiguration', () => {
         timeoutMs: 2000,
         maxRetries: 3,
         retryBaseMs: 1000,
+        circuitBreakerThreshold: 5,
         reprobeIntervalMs: 10_000,
         clientCertPath: 'tools/ppa-stub/certs/client.crt',
         clientKeyPath: 'tools/ppa-stub/certs/client.key',
@@ -91,6 +92,7 @@ describe('loadConfiguration', () => {
         PPA_TIMEOUT_MS: '2500',
         PPA_MAX_RETRIES: '5',
         PPA_RETRY_BASE_MS: '250',
+        PPA_CIRCUIT_BREAKER_THRESHOLD: '8',
         PPA_REPROBE_INTERVAL_MS: '30000',
         PPA_CLIENT_CERT_PATH: '/mnt/ppa-mtls/client.crt',
         PPA_CLIENT_KEY_PATH: '/mnt/ppa-mtls/client.key',
@@ -115,6 +117,7 @@ describe('loadConfiguration', () => {
       expect(config.ppa.timeoutMs).toBe(2500);
       expect(config.ppa.maxRetries).toBe(5);
       expect(config.ppa.retryBaseMs).toBe(250);
+      expect(config.ppa.circuitBreakerThreshold).toBe(8);
       expect(config.ppa.reprobeIntervalMs).toBe(30_000);
       expect(config.ppa.clientCertPath).toBe('/mnt/ppa-mtls/client.crt');
       expect(config.ppa.clientKeyPath).toBe('/mnt/ppa-mtls/client.key');

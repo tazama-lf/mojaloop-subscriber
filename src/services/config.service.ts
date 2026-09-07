@@ -16,6 +16,8 @@ const MAX_PORT = 65_535;
 const DEFAULT_PPA_TIMEOUT_MS = 2000;
 const DEFAULT_PPA_MAX_RETRIES = 3;
 const DEFAULT_PPA_RETRY_BASE_MS = 1000;
+/** `plan.md` §8.1 #2's decided default - per-partition here (`PpaCircuitBreaker`), unlike the PII breaker's process-wide scope, though the two happen to mirror the same default value. */
+const DEFAULT_PPA_CIRCUIT_BREAKER_THRESHOLD = 5;
 const DEFAULT_PPA_REPROBE_INTERVAL_MS = 10_000;
 /** `plan.md` §7.1 #1 / §8.1 #2 - mirrors the PPA defaults above, per COMESA's own "for consistency" recommendation. Independently configurable (N6), not the same field. */
 const DEFAULT_PII_MAX_RETRIES = 3;
@@ -131,6 +133,7 @@ const loadPpa = (env: Environment): Configuration['ppa'] => ({
   timeoutMs: readNumber(env, 'PPA_TIMEOUT_MS', DEFAULT_PPA_TIMEOUT_MS),
   maxRetries: readNumber(env, 'PPA_MAX_RETRIES', DEFAULT_PPA_MAX_RETRIES),
   retryBaseMs: readNumber(env, 'PPA_RETRY_BASE_MS', DEFAULT_PPA_RETRY_BASE_MS),
+  circuitBreakerThreshold: readNumber(env, 'PPA_CIRCUIT_BREAKER_THRESHOLD', DEFAULT_PPA_CIRCUIT_BREAKER_THRESHOLD),
   reprobeIntervalMs: readNumber(env, 'PPA_REPROBE_INTERVAL_MS', DEFAULT_PPA_REPROBE_INTERVAL_MS),
   clientCertPath: readString(env, 'PPA_CLIENT_CERT_PATH', 'tools/ppa-stub/certs/client.crt'),
   clientKeyPath: readString(env, 'PPA_CLIENT_KEY_PATH', 'tools/ppa-stub/certs/client.key'),
