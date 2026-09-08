@@ -15,7 +15,7 @@ The six documents that govern this work:
 | Document | Authority for |
 | --- | --- |
 | `strategy.md` | The index, the reading routes, precedence |
-| `knowledge-base-stories/core-knowledge.md` | **What** the system must do — consolidated from the four user-story documents |
+| `knowledge-base-stories/core-knowledge.md` | **What** the system must do — consolidated from the five user-story documents |
 | `engineering-rules.md` | **How** we build it — binding engineering policy |
 | `knowledge-base-stories/cross-reference.md` | **The POC relationship** — the seven forks (§1) and the fourteen points where capture evidence contradicts a story (§2). Read both before planning any implementation work. |
 | `plan.md` | **Sequencing, what is blocked, and §16's progress log** — what gets built when, and what has actually been done |
@@ -23,7 +23,7 @@ The six documents that govern this work:
 
 (All paths in this table are relative to `docs/docs - MLA/`.)
 
-`user stories/` holds the four source user-story documents. They remain the requirements authority; `core-knowledge.md` is a synthesis of them, not a replacement. `EPICS/` is the same material re-split one folder per epic, one file per story — the working unit for build work.
+`user stories/` holds the five source user-story documents (`cch-crosscutting-user-stories.md` — audit, monitoring, performance, mTLS — added [2026-09-07]). They remain the requirements authority; `core-knowledge.md` is a synthesis of them, not a replacement. `EPICS/` re-splits the MLA and PII material one folder per epic, one file per story — the working unit for build work; PPA's and the crosscutting document's stories are not yet broken out there, since PPA implementation has not started.
 
 ## The stack
 
