@@ -134,7 +134,13 @@ describe("createIngestionHandler - advances the offset unconditionally, logs dis
 
     await handler(toMessage(findRecord(cases, 'postQuotes', 'start')));
 
-    expect(logger.log).toHaveBeenCalledWith(expect.stringContaining('Forwarded QUOTE'), 'ingestion');
+    // Phase 6 (`plan.md` §9): `correlationId` and `eventType` are their own
+    // structured fields on this line, not interpolated into the message.
+    expect(logger.log).toHaveBeenCalledWith(expect.stringContaining('Forwarded QUOTE'), {
+      correlationId: expect.any(String),
+      eventType: 'QUOTE',
+      serviceOperation: 'ingestion.ppa-delivery',
+    });
     expect(kafka.advance).toHaveBeenCalledWith(2, '76316');
     verifySpy.mockRestore();
   });
@@ -156,7 +162,11 @@ describe("createIngestionHandler - advances the offset unconditionally, logs dis
 
     await handler({ partition: 2, offset: '76316', key: null, value: null, headers: {}, timestamp: '1' });
 
-    expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('Unreadable record'), undefined, 'ingestion');
+    // No `eventType` here, deliberately: parsing failed before classification ever ran.
+    expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('Unreadable record'), undefined, {
+      correlationId: expect.any(String),
+      serviceOperation: 'ingestion.classification',
+    });
     expect(kafka.advance).toHaveBeenCalledWith(2, '76316');
   });
 
@@ -179,7 +189,10 @@ describe("createIngestionHandler - advances the offset unconditionally, logs dis
 
     await handler(toMessage(first.value.payload));
 
-    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('FX-quote rejected'), 'ingestion');
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('FX-quote rejected'), {
+      correlationId: expect.any(String),
+      serviceOperation: 'ingestion.classification',
+    });
     expect(kafka.advance).toHaveBeenCalled();
   });
 
@@ -203,7 +216,10 @@ describe("createIngestionHandler - advances the offset unconditionally, logs dis
 
     await handler(toMessage(findRecord(cases, 'postQuotes', 'start')));
 
-    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('Unclassifiable'), 'ingestion');
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('Unclassifiable'), {
+      correlationId: expect.any(String),
+      serviceOperation: 'ingestion.classification',
+    });
     expect(kafka.advance).toHaveBeenCalled();
     processRecordSpy.mockRestore();
   });
@@ -228,7 +244,10 @@ describe("createIngestionHandler - advances the offset unconditionally, logs dis
 
     await handler(toMessage(findRecord(cases, operation, action)));
 
-    expect(logger.debug).toHaveBeenCalledWith(expect.stringContaining(`Skipped (${reason})`), 'ingestion');
+    expect(logger.debug).toHaveBeenCalledWith(expect.stringContaining(`Skipped (${reason})`), {
+      correlationId: expect.any(String),
+      serviceOperation: 'ingestion.classification',
+    });
     expect(kafka.advance).toHaveBeenCalled();
   });
 
@@ -250,7 +269,12 @@ describe("createIngestionHandler - advances the offset unconditionally, logs dis
 
     await expect(handler(toMessage(findRecord(cases, 'postQuotes', 'start')))).resolves.toBeUndefined();
 
-    expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('Unhandled failure'), expect.any(Error), 'ingestion');
+    // correlationId is still attached (hoisted above the try/catch) even though the
+    // failure is a broker problem, not a record problem - no eventType, deliberately.
+    expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('Unhandled failure'), expect.any(Error), {
+      correlationId: expect.any(String),
+      serviceOperation: 'ingestion.unhandled',
+    });
     verifySpy.mockRestore();
   });
 
@@ -272,7 +296,13 @@ describe("createIngestionHandler - advances the offset unconditionally, logs dis
 
     await handler(toMessage(findRecord(cases, 'postQuotes', 'start')));
 
-    expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('SECURITY: missing FSPIOP-Signature'), undefined, 'ingestion');
+    // eventType IS known here (classification already succeeded by the time
+    // JWS runs) - the exact gap this phase's own envelope-pipeline fix closed.
+    expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('SECURITY: missing FSPIOP-Signature'), undefined, {
+      correlationId: expect.any(String),
+      eventType: 'QUOTE',
+      serviceOperation: 'ingestion.jws',
+    });
     expect(kafka.advance).toHaveBeenCalled();
     verifySpy.mockRestore();
   });
@@ -354,7 +384,11 @@ describe("createIngestionHandler - advances the offset unconditionally, logs dis
 
     await handler(toMessage(noDestination));
 
-    expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('Incomplete envelope'), undefined, 'ingestion');
+    expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('Incomplete envelope'), undefined, {
+      correlationId: expect.any(String),
+      eventType: 'QUOTE',
+      serviceOperation: 'ingestion.envelope',
+    });
     expect(kafka.advance).toHaveBeenCalled();
     verifySpy.mockRestore();
   });
@@ -380,7 +414,11 @@ describe("createIngestionHandler - advances the offset unconditionally, logs dis
 
     await handler(toMessage(findRecord(cases, 'postQuotes', 'start')));
 
-    expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('Envelope failed schema validation'), undefined, 'ingestion');
+    expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('Envelope failed schema validation'), undefined, {
+      correlationId: expect.any(String),
+      eventType: 'QUOTE',
+      serviceOperation: 'ingestion.envelope',
+    });
     expect(kafka.advance).toHaveBeenCalled();
     verifySpy.mockRestore();
     validateSpy.mockRestore();
@@ -663,7 +701,11 @@ describe('createIngestionHandler - PII secret retry, park, and circuit breaker (
     await flushBurst();
     await settled;
 
-    expect(logger.log).toHaveBeenCalledWith(expect.stringContaining('Forwarded QUOTE'), 'ingestion');
+    expect(logger.log).toHaveBeenCalledWith(expect.stringContaining('Forwarded QUOTE'), {
+      correlationId: expect.any(String),
+      eventType: 'QUOTE',
+      serviceOperation: 'ingestion.ppa-delivery',
+    });
     expect(kafka.advance).toHaveBeenCalledWith(2, '76316');
     expect(kafka.pause).not.toHaveBeenCalled();
     verifySpy.mockRestore();
@@ -692,11 +734,12 @@ describe('createIngestionHandler - PII secret retry, park, and circuit breaker (
     await flushBurst();
     await settled;
 
+    const piiContext = { correlationId: expect.any(String), eventType: 'QUOTE', serviceOperation: 'ingestion.pii' };
     expect(kafka.pause).toHaveBeenCalledWith(2);
     expect(kafka.advance).not.toHaveBeenCalled();
-    expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('parking event, pausing partition 2'), undefined, 'ingestion');
+    expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('parking event, pausing partition 2'), undefined, piiContext);
     // Below the threshold (5) after just the burst's own single count - no trip yet.
-    expect(logger.error).not.toHaveBeenCalledWith(expect.stringContaining('Circuit breaker tripped'), undefined, 'ingestion');
+    expect(logger.error).not.toHaveBeenCalledWith(expect.stringContaining('Circuit breaker tripped'), undefined, piiContext);
     verifySpy.mockRestore();
   });
 
@@ -726,7 +769,7 @@ describe('createIngestionHandler - PII secret retry, park, and circuit breaker (
     expect(logger.error).toHaveBeenCalledWith(
       expect.stringContaining('Circuit breaker tripped: 1 consecutive PII secret failures'),
       undefined,
-      'ingestion',
+      { correlationId: expect.any(String), eventType: 'QUOTE', serviceOperation: 'ingestion.pii' },
     );
     const tripCallsAfterBurst = logger.error.mock.calls.filter((call) => String(call[0]).includes('Circuit breaker tripped')).length;
     expect(tripCallsAfterBurst).toBe(1);
@@ -765,10 +808,15 @@ describe('createIngestionHandler - PII secret retry, park, and circuit breaker (
 
     await jest.advanceTimersByTimeAsync(config.reprobeIntervalMs);
 
+    const piiContext = { correlationId: expect.any(String), eventType: 'QUOTE', serviceOperation: 'ingestion.pii' };
     expect(kafka.advance).toHaveBeenCalledWith(2, '76316');
     expect(kafka.resume).toHaveBeenCalledWith(2);
-    expect(logger.log).toHaveBeenCalledWith(expect.stringContaining('PII secret store recovered'), 'ingestion');
-    expect(logger.log).toHaveBeenCalledWith(expect.stringContaining('Forwarded QUOTE'), 'ingestion');
+    expect(logger.log).toHaveBeenCalledWith(expect.stringContaining('PII secret store recovered'), piiContext);
+    expect(logger.log).toHaveBeenCalledWith(expect.stringContaining('Forwarded QUOTE'), {
+      correlationId: expect.any(String),
+      eventType: 'QUOTE',
+      serviceOperation: 'ingestion.ppa-delivery',
+    });
     verifySpy.mockRestore();
   });
 
@@ -801,7 +849,7 @@ describe('createIngestionHandler - PII secret retry, park, and circuit breaker (
     expect(logger.error).toHaveBeenCalledWith(
       expect.stringContaining('Failed to advance offset for a recovered parked event'),
       expect.any(Error),
-      'ingestion',
+      { correlationId: expect.any(String), eventType: 'QUOTE', serviceOperation: 'ingestion.pii' },
     );
     expect(kafka.resume).not.toHaveBeenCalled();
 
@@ -848,11 +896,11 @@ describe('createIngestionHandler - PII secret retry, park, and circuit breaker (
     await settled;
 
     await jest.advanceTimersByTimeAsync(config.reprobeIntervalMs);
-    expect(logger.error).toHaveBeenCalledWith(
-      expect.stringContaining('Unhandled failure reprobing a parked event'),
-      expect.any(Error),
-      'ingestion',
-    );
+    expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('Unhandled failure reprobing a parked event'), expect.any(Error), {
+      correlationId: expect.any(String),
+      eventType: 'QUOTE',
+      serviceOperation: 'ingestion.pii',
+    });
     expect(kafka.resume).not.toHaveBeenCalled();
 
     // The loop kept going past the thrown reprobe and eventually recovers.
@@ -902,11 +950,12 @@ describe('createIngestionHandler - PPA delivery park, reprobe, and per-partition
     await flushBurst();
     await settled;
 
+    const ppaContext = { correlationId: expect.any(String), eventType: 'QUOTE', serviceOperation: 'ingestion.ppa-delivery' };
     expect(kafka.pause).toHaveBeenCalledWith(2);
     expect(kafka.advance).not.toHaveBeenCalled();
-    expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('parking event, pausing partition 2'), undefined, 'ingestion');
+    expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('parking event, pausing partition 2'), undefined, ppaContext);
     // Below the threshold (5, the default) after just the burst's own single count - no trip yet.
-    expect(logger.error).not.toHaveBeenCalledWith(expect.stringContaining('Circuit breaker tripped'), undefined, 'ingestion');
+    expect(logger.error).not.toHaveBeenCalledWith(expect.stringContaining('Circuit breaker tripped'), undefined, ppaContext);
   });
 
   it('trips the breaker exactly once, at the configured threshold, and never re-logs the trip on later failures', async () => {
@@ -924,7 +973,7 @@ describe('createIngestionHandler - PPA delivery park, reprobe, and per-partition
     expect(logger.error).toHaveBeenCalledWith(
       expect.stringContaining('Circuit breaker tripped for partition 2: 1 consecutive PPA delivery failures'),
       undefined,
-      'ingestion',
+      { correlationId: expect.any(String), eventType: 'QUOTE', serviceOperation: 'ingestion.ppa-delivery' },
     );
     const tripCallsAfterBurst = logger.error.mock.calls.filter((call) => String(call[0]).includes('Circuit breaker tripped')).length;
     expect(tripCallsAfterBurst).toBe(1);
@@ -958,10 +1007,11 @@ describe('createIngestionHandler - PPA delivery park, reprobe, and per-partition
 
     await jest.advanceTimersByTimeAsync(config.reprobeIntervalMs);
 
+    const ppaContext = { correlationId: expect.any(String), eventType: 'QUOTE', serviceOperation: 'ingestion.ppa-delivery' };
     expect(kafka.advance).toHaveBeenCalledWith(2, '76316');
     expect(kafka.resume).toHaveBeenCalledWith(2);
-    expect(logger.log).toHaveBeenCalledWith(expect.stringContaining('PPA recovered'), 'ingestion');
-    expect(logger.log).toHaveBeenCalledWith(expect.stringContaining('Forwarded QUOTE'), 'ingestion');
+    expect(logger.log).toHaveBeenCalledWith(expect.stringContaining('PPA recovered'), ppaContext);
+    expect(logger.log).toHaveBeenCalledWith(expect.stringContaining('Forwarded QUOTE'), ppaContext);
   });
 
   it('a parked event resolves on a later reprobe as a client-error - logs the full envelope, advances, resumes the partition, and resets the breaker (a 4xx is itself proof PPA is reachable again)', async () => {
@@ -987,7 +1037,11 @@ describe('createIngestionHandler - PPA delivery park, reprobe, and per-partition
 
     expect(kafka.advance).toHaveBeenCalledWith(2, '76316');
     expect(kafka.resume).toHaveBeenCalledWith(2);
-    expect(logger.log).toHaveBeenCalledWith(expect.stringContaining('PPA recovered'), 'ingestion');
+    expect(logger.log).toHaveBeenCalledWith(expect.stringContaining('PPA recovered'), {
+      correlationId: expect.any(String),
+      eventType: 'QUOTE',
+      serviceOperation: 'ingestion.ppa-delivery',
+    });
     const permanentRejection = logger.error.mock.calls.find((call) => String(call[0]).includes('permanent, advancing'));
     expect(permanentRejection?.[0]).toContain('HTTP 400');
   });
@@ -1016,7 +1070,7 @@ describe('createIngestionHandler - PPA delivery park, reprobe, and per-partition
     expect(logger.error).toHaveBeenCalledWith(
       expect.stringContaining('Failed to advance offset for a recovered parked event'),
       expect.any(Error),
-      'ingestion',
+      { correlationId: expect.any(String), eventType: 'QUOTE', serviceOperation: 'ingestion.ppa-delivery' },
     );
     expect(kafka.resume).not.toHaveBeenCalled();
 
@@ -1046,11 +1100,11 @@ describe('createIngestionHandler - PPA delivery park, reprobe, and per-partition
     await settled;
 
     await jest.advanceTimersByTimeAsync(config.reprobeIntervalMs);
-    expect(logger.error).toHaveBeenCalledWith(
-      expect.stringContaining('Unhandled failure reprobing a parked event'),
-      expect.any(Error),
-      'ingestion',
-    );
+    expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('Unhandled failure reprobing a parked event'), expect.any(Error), {
+      correlationId: expect.any(String),
+      eventType: 'QUOTE',
+      serviceOperation: 'ingestion.ppa-delivery',
+    });
     expect(kafka.resume).not.toHaveBeenCalled();
 
     // The loop kept going past the thrown reprobe and eventually recovers.
@@ -1073,7 +1127,11 @@ describe('createIngestionHandler - PPA delivery park, reprobe, and per-partition
     await partition5Handler(toMessage(findRecord(cases, 'postQuotes', 'start'), 5, '99001'));
 
     // Partition 2 tripped and paused; partition 5's own delivery succeeded normally, entirely unaffected.
-    expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('Circuit breaker tripped for partition 2'), undefined, 'ingestion');
+    expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('Circuit breaker tripped for partition 2'), undefined, {
+      correlationId: expect.any(String),
+      eventType: 'QUOTE',
+      serviceOperation: 'ingestion.ppa-delivery',
+    });
     expect(kafka.pause).toHaveBeenCalledWith(2);
     expect(kafka.pause).not.toHaveBeenCalledWith(5);
     expect(kafka.advance).toHaveBeenCalledWith(5, '99001');

@@ -58,7 +58,7 @@ describe('KafkaClient', () => {
 
     expect(mockConsumer.connect).toHaveBeenCalledTimes(1);
     expect(client.isConnected()).toBe(true);
-    expect(logger.log).toHaveBeenCalledWith('Kafka consumer connected', 'KafkaClient.connect');
+    expect(logger.log).toHaveBeenCalledWith('Kafka consumer connected', { serviceOperation: 'KafkaClient.connect' });
   });
 
   it('stays disconnected when the broker connection fails, so readiness reports DOWN', async () => {
@@ -79,7 +79,7 @@ describe('KafkaClient', () => {
 
     expect(mockConsumer.disconnect).toHaveBeenCalledTimes(1);
     expect(client.isConnected()).toBe(false);
-    expect(logger.log).toHaveBeenCalledWith('Kafka consumer disconnected', 'KafkaClient.disconnect');
+    expect(logger.log).toHaveBeenCalledWith('Kafka consumer disconnected', { serviceOperation: 'KafkaClient.disconnect' });
   });
 
   describe('subscribe', () => {
@@ -90,7 +90,7 @@ describe('KafkaClient', () => {
       await client.subscribe();
 
       expect(mockConsumer.subscribe).toHaveBeenCalledWith({ topic: 'topic-event-audit', fromBeginning: false });
-      expect(logger.log).toHaveBeenCalledWith('Subscribed to topic-event-audit', 'KafkaClient.subscribe');
+      expect(logger.log).toHaveBeenCalledWith('Subscribed to topic-event-audit', { serviceOperation: 'KafkaClient.subscribe' });
     });
 
     it('passes fromBeginning through as configured, never hardcoded (N6)', async () => {
@@ -214,7 +214,7 @@ describe('KafkaClient', () => {
       client.pause(5);
 
       expect(mockConsumer.pause).toHaveBeenCalledWith([{ topic: 'topic-event-audit', partitions: [5] }]);
-      expect(logger.warn).toHaveBeenCalledWith('Paused partition 5', 'KafkaClient.pause');
+      expect(logger.warn).toHaveBeenCalledWith('Paused partition 5', { serviceOperation: 'KafkaClient.pause' });
     });
 
     it('resumes the given partition on the configured topic and logs it', () => {
@@ -223,7 +223,7 @@ describe('KafkaClient', () => {
       client.resume(5);
 
       expect(mockConsumer.resume).toHaveBeenCalledWith([{ topic: 'topic-event-audit', partitions: [5] }]);
-      expect(logger.log).toHaveBeenCalledWith('Resumed partition 5', 'KafkaClient.resume');
+      expect(logger.log).toHaveBeenCalledWith('Resumed partition 5', { serviceOperation: 'KafkaClient.resume' });
     });
   });
 });

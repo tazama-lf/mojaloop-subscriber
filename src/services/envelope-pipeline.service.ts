@@ -4,7 +4,7 @@ import { validateEnvelopeSchema } from './envelope-schema-validator.service';
 import { processRecord, type SkipReason } from './ingestion.service';
 import { verifyJws } from './jws-verification.service';
 import { tokenizeBody } from './tokenization.service';
-import type { EventEnvelope } from '../interfaces/event-envelope.interface';
+import type { EventEnvelope, EventType } from '../interfaces/event-envelope.interface';
 import type { PublicKeyStore } from '../interfaces/jws.interface';
 import type { PiiSecretStore } from '../interfaces/pii.interface';
 
@@ -56,9 +56,28 @@ export type EnvelopeSkipReason =
   | 'incomplete-envelope'
   | 'invalid-envelope-schema';
 
+/**
+ * **`eventType` on the `skipped` branch — Phase 6 addition (`plan.md` §9:
+ * "every line carries `correlationId`, `eventType`, and the pipeline
+ * step").** Confirmed absent by inspection before this phase started
+ * (`continue - before phase 6.md` §1): classification (Phase 2) always
+ * resolves `eventType` before this function's own JWS/PII/envelope checks
+ * run, but the five reasons *this* function's own branches return
+ * (`missing-signature` through `invalid-envelope-schema`) previously
+ * discarded it on the way out, even though every one of them fires strictly
+ * after `eventType` was already known - it was a plumbing gap, not a
+ * genuine unknown. **Deliberately optional, not required**: the five
+ * reasons `processRecord` (Phase 2) returns unchanged through this
+ * function's own early `return ingested` - `unreadable`, `fx-quote-rejected`,
+ * `egress`, `party-lookup`, `unclassifiable` - fire *before* classification
+ * ever resolves an `eventType`, so there is genuinely nothing to attach for
+ * them; making the field required would force a fabricated value into
+ * exactly the branch this document's own module comment already flags as
+ * "a metrics-granularity question for Phase 6" (`ingestion.service.ts`).
+ */
 export type EnvelopePipelineOutcome =
   | { readonly outcome: 'forwarded'; readonly envelope: EventEnvelope }
-  | { readonly outcome: 'skipped'; readonly reason: EnvelopeSkipReason; readonly detail?: string };
+  | { readonly outcome: 'skipped'; readonly reason: EnvelopeSkipReason; readonly detail?: string; readonly eventType?: EventType };
 
 export interface EnvelopePipelineDeps {
   readonly keyStore: PublicKeyStore;
@@ -80,13 +99,13 @@ export const buildEnvelopeFromKafkaValue = (value: string | null, deps: Envelope
   // for every `forwarded` outcome Phase 2 produces.
   const verification = verifyJws(record, body, deps.keyStore);
   if (verification.outcome === 'missing-signature') {
-    return { outcome: 'skipped', reason: 'missing-signature' };
+    return { outcome: 'skipped', reason: 'missing-signature', eventType };
   }
   if (verification.outcome === 'key-unavailable') {
-    return { outcome: 'skipped', reason: 'key-source-unavailable', detail: verification.reason };
+    return { outcome: 'skipped', reason: 'key-source-unavailable', detail: verification.reason, eventType };
   }
   if (verification.outcome === 'invalid-signature') {
-    return { outcome: 'skipped', reason: 'invalid-signature', detail: verification.reason };
+    return { outcome: 'skipped', reason: 'invalid-signature', detail: verification.reason, eventType };
   }
 
   // core-knowledge.md §3.2 step 6, reached only once step 5 (above) has
@@ -100,12 +119,12 @@ export const buildEnvelopeFromKafkaValue = (value: string | null, deps: Envelope
   // synchronous decision per call either way.
   const tokenized = tokenizeBody(body, eventType, deps.secretStore);
   if (tokenized.outcome === 'secret-unavailable') {
-    return { outcome: 'skipped', reason: 'pii-secret-unavailable', detail: tokenized.reason };
+    return { outcome: 'skipped', reason: 'pii-secret-unavailable', detail: tokenized.reason, eventType };
   }
 
   const built = buildEnvelope({ record, eventType, body: tokenized.body, correlationId: deps.correlationId, timestamp: deps.timestamp });
   if (built.outcome === 'incomplete') {
-    return { outcome: 'skipped', reason: 'incomplete-envelope', detail: built.detail };
+    return { outcome: 'skipped', reason: 'incomplete-envelope', detail: built.detail, eventType };
   }
 
   // Defensive, not expected to ever fire: `buildEnvelope`'s own completeness
@@ -114,7 +133,7 @@ export const buildEnvelopeFromKafkaValue = (value: string | null, deps: Envelope
   // and is the one path shared verbatim with `ppa-stub`'s own validation.
   const schemaResult = validateEnvelopeSchema(built.envelope);
   if (!schemaResult.valid) {
-    return { outcome: 'skipped', reason: 'invalid-envelope-schema', detail: JSON.stringify(schemaResult.errors) };
+    return { outcome: 'skipped', reason: 'invalid-envelope-schema', detail: JSON.stringify(schemaResult.errors), eventType };
   }
 
   return { outcome: 'forwarded', envelope: built.envelope };

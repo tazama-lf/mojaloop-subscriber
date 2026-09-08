@@ -47,7 +47,7 @@ export class FilePublicKeyStoreClient implements PublicKeyStore {
       // itself throwing (e.g. the path exists but is a file, not a
       // directory). Either way `getKey` already reports `unavailable`;
       // logging here is for the operator, not for correctness.
-      this.logger.warn(`Public-key directory watch failed for ${this.directory}: ${String(err)}`, 'jws');
+      this.logger.warn(`Public-key directory watch failed for ${this.directory}: ${String(err)}`, { serviceOperation: 'jws' });
     }
   }
 
@@ -61,13 +61,13 @@ export class FilePublicKeyStoreClient implements PublicKeyStore {
       }
       this.keys = next;
       this.loadError = undefined;
-      this.logger.debug(`Public-key store reloaded: ${String(next.size)} key(s) from ${this.directory}`, 'jws');
+      this.logger.debug(`Public-key store reloaded: ${String(next.size)} key(s) from ${this.directory}`, { serviceOperation: 'jws' });
     } catch (err) {
       // Deliberately does not clear `this.keys` - see the class comment.
       // `getKey` checks `loadError` first regardless, so a stale key set is
       // never served silently; it is simply not consulted while broken.
       this.loadError = err instanceof Error ? err.message : String(err);
-      this.logger.error(`Public-key store failed to load from ${this.directory}`, err, 'jws');
+      this.logger.error(`Public-key store failed to load from ${this.directory}`, err, { serviceOperation: 'jws' });
     }
   }
 

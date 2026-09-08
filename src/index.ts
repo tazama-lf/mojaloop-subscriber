@@ -102,7 +102,7 @@ const build = (): Service => {
  */
 const connectKafka = async (service: Service): Promise<void> => {
   if (service.kafka === undefined) {
-    service.logger.log('Kafka disabled - starting without a broker', 'start');
+    service.logger.log('Kafka disabled - starting without a broker', { serviceOperation: 'start' });
     return;
   }
 
@@ -123,13 +123,13 @@ const connectKafka = async (service: Service): Promise<void> => {
       }),
     );
   } catch (err) {
-    service.logger.error('Kafka consumer failed to connect/subscribe/run at startup', err, 'start');
+    service.logger.error('Kafka consumer failed to connect/subscribe/run at startup', err, { serviceOperation: 'start' });
   }
 };
 
 const start = async (service: Service): Promise<void> => {
   await service.server.listen({ port: service.config.port, host: service.config.host });
-  service.logger.log(`Listening on ${service.config.host}:${String(service.config.port)}`, 'start');
+  service.logger.log(`Listening on ${service.config.host}:${String(service.config.port)}`, { serviceOperation: 'start' });
   await connectKafka(service);
 };
 
@@ -140,13 +140,13 @@ const start = async (service: Service): Promise<void> => {
  * event the PPA had already accepted (engineering-rules.md N1).
  */
 const shutdown = async (service: Service, signal: string): Promise<void> => {
-  service.logger.log(`Received ${signal}, shutting down`, 'shutdown');
+  service.logger.log(`Received ${signal}, shutting down`, { serviceOperation: 'shutdown' });
   try {
     await service.kafka?.disconnect();
     service.keyStore.close();
     await service.server.close();
   } catch (err) {
-    service.logger.error('Error during shutdown', err, 'shutdown');
+    service.logger.error('Error during shutdown', err, { serviceOperation: 'shutdown' });
   }
 };
 
@@ -157,7 +157,7 @@ const registerSignalHandlers = (service: Service): void => {
         process.exit(EXIT_CODE_OK);
       })
       .catch((err: unknown) => {
-        service.logger.error(`Shutdown on ${signal} failed`, err, 'shutdown');
+        service.logger.error(`Shutdown on ${signal} failed`, err, { serviceOperation: 'shutdown' });
         process.exit(EXIT_CODE_ERROR);
       });
   };
@@ -166,11 +166,11 @@ const registerSignalHandlers = (service: Service): void => {
   process.on('SIGINT', onSignal('SIGINT'));
 
   process.on('uncaughtException', (err) => {
-    service.logger.error('uncaughtException', err, 'process');
+    service.logger.error('uncaughtException', err, { serviceOperation: 'process' });
   });
 
   process.on('unhandledRejection', (err) => {
-    service.logger.error(`unhandledRejection: ${util.inspect(err)}`, err, 'process');
+    service.logger.error(`unhandledRejection: ${util.inspect(err)}`, err, { serviceOperation: 'process' });
   });
 };
 
@@ -180,7 +180,7 @@ const bootstrap = async (): Promise<void> => {
   try {
     service = build();
   } catch (err) {
-    bootstrapLogger.error('Invalid configuration - refusing to start', err, 'bootstrap');
+    bootstrapLogger.error('Invalid configuration - refusing to start', err, { serviceOperation: 'bootstrap' });
     process.exit(EXIT_CODE_ERROR);
   }
 
@@ -189,6 +189,6 @@ const bootstrap = async (): Promise<void> => {
 };
 
 bootstrap().catch((err: unknown) => {
-  bootstrapLogger.error('Failed to start cch-mla', err, 'bootstrap');
+  bootstrapLogger.error('Failed to start cch-mla', err, { serviceOperation: 'bootstrap' });
   process.exit(EXIT_CODE_ERROR);
 });

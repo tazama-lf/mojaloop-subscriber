@@ -165,7 +165,7 @@ describe('buildEnvelopeFromKafkaValue - the composed Phase 2 + Phase 3 + Phase 4
       baseDeps(buildKeyStore({ 'test-dfsp': publicKeyPem }), explodingSecretStore),
     );
 
-    expect(result).toEqual({ outcome: 'skipped', reason: 'invalid-signature', detail: expect.any(String) });
+    expect(result).toEqual({ outcome: 'skipped', reason: 'invalid-signature', detail: expect.any(String), eventType: 'QUOTE' });
   });
 
   it('a valid signature with an unavailable PII secret is skipped, fail-closed - never forwarded with raw PII (plan.md §7.1 #1)', () => {
@@ -177,7 +177,7 @@ describe('buildEnvelopeFromKafkaValue - the composed Phase 2 + Phase 3 + Phase 4
       baseDeps(buildKeyStore({ 'test-dfsp': publicKeyPem }), buildSecretStore(undefined)),
     );
 
-    expect(result).toEqual({ outcome: 'skipped', reason: 'pii-secret-unavailable', detail: expect.any(String) });
+    expect(result).toEqual({ outcome: 'skipped', reason: 'pii-secret-unavailable', detail: expect.any(String), eventType: 'QUOTE' });
   });
 
   it('a TRANSFER record forwards with its body completely unaffected by tokenization - nothing in it is on the Fields-to-Tokenize table', () => {
@@ -216,7 +216,7 @@ describe('buildEnvelopeFromKafkaValue - the composed Phase 2 + Phase 3 + Phase 4
 
     const result = buildEnvelopeFromKafkaValue(JSON.stringify(stripped), baseDeps(buildKeyStore({})));
 
-    expect(result).toEqual({ outcome: 'skipped', reason: 'missing-signature' });
+    expect(result).toEqual({ outcome: 'skipped', reason: 'missing-signature', eventType: 'QUOTE' });
   });
 
   it("a key-source outage is surfaced distinctly from an invalid signature, with the store's own reason carried through", () => {
@@ -226,7 +226,7 @@ describe('buildEnvelopeFromKafkaValue - the composed Phase 2 + Phase 3 + Phase 4
 
     const result = buildEnvelopeFromKafkaValue(JSON.stringify(record), baseDeps(brokenStore));
 
-    expect(result).toEqual({ outcome: 'skipped', reason: 'key-source-unavailable', detail: 'directory unreadable' });
+    expect(result).toEqual({ outcome: 'skipped', reason: 'key-source-unavailable', detail: 'directory unreadable', eventType: 'QUOTE' });
   });
 
   it('an invalid signature (no registered key) is surfaced with its own reason and a detail naming why', () => {
@@ -235,7 +235,12 @@ describe('buildEnvelopeFromKafkaValue - the composed Phase 2 + Phase 3 + Phase 4
 
     const result = buildEnvelopeFromKafkaValue(JSON.stringify(record), baseDeps(buildKeyStore({})));
 
-    expect(result).toEqual({ outcome: 'skipped', reason: 'invalid-signature', detail: expect.stringContaining('test-dfsp') });
+    expect(result).toEqual({
+      outcome: 'skipped',
+      reason: 'invalid-signature',
+      detail: expect.stringContaining('test-dfsp'),
+      eventType: 'QUOTE',
+    });
   });
 
   it('a signature that verifies but leaves envelope construction incomplete (missing fspiop-destination) is surfaced as incomplete-envelope, not silently forwarded', () => {
@@ -248,7 +253,12 @@ describe('buildEnvelopeFromKafkaValue - the composed Phase 2 + Phase 3 + Phase 4
 
     const result = buildEnvelopeFromKafkaValue(JSON.stringify(noDestination), baseDeps(buildKeyStore({ 'test-dfsp': publicKeyPem })));
 
-    expect(result).toEqual({ outcome: 'skipped', reason: 'incomplete-envelope', detail: expect.stringContaining('fspiop-destination') });
+    expect(result).toEqual({
+      outcome: 'skipped',
+      reason: 'incomplete-envelope',
+      detail: expect.stringContaining('fspiop-destination'),
+      eventType: 'QUOTE',
+    });
   });
 
   it("a schema-invalid envelope is caught by the defensive backstop check and never forwarded - forced via a spy, since buildEnvelope's own completeness check makes this otherwise unreachable", () => {
@@ -260,7 +270,7 @@ describe('buildEnvelopeFromKafkaValue - the composed Phase 2 + Phase 3 + Phase 4
 
     const result = buildEnvelopeFromKafkaValue(JSON.stringify(record), baseDeps(buildKeyStore({ 'test-dfsp': publicKeyPem })));
 
-    expect(result).toEqual({ outcome: 'skipped', reason: 'invalid-envelope-schema', detail: expect.any(String) });
+    expect(result).toEqual({ outcome: 'skipped', reason: 'invalid-envelope-schema', detail: expect.any(String), eventType: 'QUOTE' });
     validateSpy.mockRestore();
   });
 });

@@ -42,7 +42,7 @@ export class FilePiiSecretClient implements PiiSecretStore {
   constructor(filePath: string, logger: Logger) {
     try {
       const secret = readFileSync(filePath);
-      logger.debug(`PII secret loaded from ${filePath}`, 'pii');
+      logger.debug(`PII secret loaded from ${filePath}`, { serviceOperation: 'pii' });
       this.result = { outcome: 'available', secret };
     } catch (err) {
       // Never logs the file's content, only its path and the OS error -
@@ -56,7 +56,7 @@ export class FilePiiSecretClient implements PiiSecretStore {
       // interaction, not a defect in this class). Same accepted, documented
       // gap as `public-key-store.client.ts`'s identical ternary.
       const reason = err instanceof Error ? err.message : String(err);
-      logger.error(`PII secret failed to load from ${filePath}`, err, 'pii');
+      logger.error(`PII secret failed to load from ${filePath}`, err, { serviceOperation: 'pii' });
       this.result = { outcome: 'unavailable', reason };
     }
   }

@@ -9,7 +9,7 @@ import type { Configuration } from '../interfaces/config.interface';
 import type { EventEnvelope } from '../interfaces/event-envelope.interface';
 import type { ConsumedMessage, KafkaConnection, MessageHandler } from '../interfaces/kafka.interface';
 import type { PublicKeyStore } from '../interfaces/jws.interface';
-import type { Logger } from '../interfaces/logger.interface';
+import type { Logger, LogContext } from '../interfaces/logger.interface';
 import type { PiiSecretStore } from '../interfaces/pii.interface';
 import type { PpaClient, PpaDeliveryResult } from '../interfaces/ppa.interface';
 
@@ -86,11 +86,25 @@ export const createIngestionHandler =
   (deps: IngestionHandlerDeps): MessageHandler =>
   async (message: ConsumedMessage): Promise<void> => {
     const { kafka, logger, keyStore, secretStore, piiRetry, breaker, ppaClient, ppaRetry, ppaBreaker } = deps;
+    // Hoisted above the `try` (not `const` inside it) so the `catch` below
+    // can still attach it to the one log line an unhandled exception
+    // produces (Phase 6, `plan.md` §9: "every line carries `correlationId`").
+    // `randomUUID()` itself does not throw in practice, so `undefined` here
+    // is never actually observed - it exists only so a future failure ahead
+    // of that call cannot silently drop the field from the catch's own log.
+    let correlationId: string | undefined;
     try {
-      const correlationId = randomUUID();
+      correlationId = randomUUID();
       const timestamp = new Date().toISOString();
+      // The `!` is needed only here, inside a closure: TypeScript does not
+      // carry a `let` variable's narrowing into a nested function body,
+      // since `attempt` can be invoked again later (by `runRetryBurst`,
+      // `parkAndReprobe`) at a point the compiler cannot statically relate
+      // back to this assignment - every other read of `correlationId`
+      // below, at the top level of this same block, narrows to `string`
+      // without one.
       const attempt = (): EnvelopePipelineOutcome =>
-        buildEnvelopeFromKafkaValue(message.value, { keyStore, secretStore, correlationId, timestamp });
+        buildEnvelopeFromKafkaValue(message.value, { keyStore, secretStore, correlationId: correlationId!, timestamp });
       const at = `partition ${String(message.partition)} offset ${message.offset}`;
 
       let outcome = attempt();
@@ -104,7 +118,18 @@ export const createIngestionHandler =
           // awaited here. See parkAndReprobe's own comment for why: an
           // outage of unknown duration must not block this eachMessage call,
           // which would starve kafkajs's heartbeat on this partition.
-          parkAndReprobe({ attempt, message, at, kafka, logger, config: piiRetry, breaker });
+          const parked: PiiUnavailableOutcome = outcome;
+          parkAndReprobe({
+            attempt,
+            message,
+            at,
+            correlationId,
+            eventType: parked.eventType,
+            kafka,
+            logger,
+            config: piiRetry,
+            breaker,
+          });
           return;
         }
       }
@@ -150,7 +175,7 @@ export const createIngestionHandler =
         // delivery.outcome === 'success' - falls through to the normal advance below.
       }
 
-      logResolvedOutcome(outcome, message, logger);
+      logResolvedOutcome(outcome, message, correlationId, logger);
       await kafka.advance(message.partition, message.offset);
     } catch (err) {
       // The port's own contract (`kafka.interface.ts`): onMessage must
@@ -159,12 +184,38 @@ export const createIngestionHandler =
       // this handler (kafkajs's own reconnect logic, Phase 0, is what
       // recovers the connection; this handler has no retry loop of its own
       // to run for anything other than the PII-secret case above).
-      logger.error(`Unhandled failure processing partition ${String(message.partition)} offset ${message.offset}`, err, 'ingestion');
+      // No `eventType` here, deliberately: this catch's whole point is that
+      // something failed before this record's own outcome could be resolved
+      // at all, so there is genuinely nothing to attach.
+      logger.error(`Unhandled failure processing partition ${String(message.partition)} offset ${message.offset}`, err, {
+        correlationId,
+        serviceOperation: 'ingestion.unhandled',
+      });
     }
   };
 
 type SkippedOutcome = Extract<EnvelopePipelineOutcome, { outcome: 'skipped' }>;
-type PiiUnavailableOutcome = Extract<SkippedOutcome, { reason: 'pii-secret-unavailable' }>;
+/**
+ * **Not `Extract<SkippedOutcome, { reason: 'pii-secret-unavailable' }>`** -
+ * a real, latent bug this Phase 6 work found by inspection, not by a test
+ * failing (nothing before this phase ever read a field off the narrowed
+ * type, so it stayed silent). `SkippedOutcome` is a *single* object type
+ * whose `reason` field is typed as the whole `EnvelopeSkipReason` union -
+ * it is not itself a union of one differently-shaped member per reason.
+ * `Extract<T, U>` only distributes usefully when `T` is a union; against a
+ * single object type it reduces to "is T assignable to U", and
+ * `EnvelopeSkipReason` is not assignable to the literal
+ * `'pii-secret-unavailable'`, so that spelling silently resolved to
+ * `never` - invisible for as long as nothing accessed a property specific
+ * to the narrowed type (`isPiiUnavailable`'s own type-guard annotation
+ * asked TypeScript to trust it regardless). It surfaced the moment this
+ * phase's own correlationId/eventType threading tried to read
+ * `.eventType` off a value of the (secretly-`never`) narrowed type.
+ * Intersecting instead - `SkippedOutcome & { reason: '...' }` - narrows
+ * the `reason` field correctly, since intersecting a union with one of
+ * its own literal members collapses to that literal rather than `never`.
+ */
+type PiiUnavailableOutcome = SkippedOutcome & { reason: 'pii-secret-unavailable' };
 
 const isPiiUnavailable = (outcome: EnvelopePipelineOutcome): outcome is PiiUnavailableOutcome =>
   outcome.outcome === 'skipped' && outcome.reason === 'pii-secret-unavailable';
@@ -274,9 +325,9 @@ const runPpaRetryBurst = async (
  * affects all of them equally; the other names the specific partition that
  * tripped).
  */
-const logTripIfJust = (transition: FailureTransition, message: string, logger: Logger): void => {
+const logTripIfJust = (transition: FailureTransition, message: string, logger: Logger, context: LogContext): void => {
   if (transition.justTripped) {
-    logger.error(message, undefined, 'ingestion');
+    logger.error(message, undefined, context);
   }
 };
 
@@ -284,6 +335,10 @@ interface ParkParams {
   readonly attempt: () => EnvelopePipelineOutcome;
   readonly message: ConsumedMessage;
   readonly at: string;
+  /** The one record whose exhausted retry burst triggered this park - attached to every log line below, including the breaker-trip line, since it is the concrete event that pushed the counter over its threshold. */
+  readonly correlationId: string;
+  /** `undefined` when Phase 2's own classification never resolved one before the PII check ran (structurally impossible for the PII-secret path today, since tokenization only runs once classification already succeeded - kept optional rather than required so this type does not overstate what every caller can supply). */
+  readonly eventType?: string;
   readonly kafka: Pick<KafkaConnection, 'advance' | 'pause' | 'resume'>;
   readonly logger: Logger;
   readonly config: Pick<Configuration['pii'], 'circuitBreakerThreshold' | 'reprobeIntervalMs'>;
@@ -321,18 +376,20 @@ interface ParkParams {
  * message-processing failure any handler contract governs.
  */
 const parkAndReprobe = (params: ParkParams): void => {
-  const { attempt, message, at, kafka, logger, config, breaker } = params;
+  const { attempt, message, at, correlationId, eventType, kafka, logger, config, breaker } = params;
+  const context: LogContext = { correlationId, eventType, serviceOperation: 'ingestion.pii' };
 
   const burstTransition = breaker.recordFailure();
   logger.error(
     `PII secret store still unavailable after retrying at ${at} - parking event, pausing partition ${String(message.partition)} until it recovers`,
     undefined,
-    'ingestion',
+    context,
   );
   logTripIfJust(
     burstTransition,
     `Circuit breaker tripped: ${String(burstTransition.consecutiveFailures)} consecutive PII secret failures - consumption paused on the affected partition(s) pending recovery`,
     logger,
+    context,
   );
   kafka.pause(message.partition);
 
@@ -349,7 +406,7 @@ const parkAndReprobe = (params: ParkParams): void => {
           // retried by this handler" elsewhere) - reprobing again on the
           // same timer retries the commit along with everything else,
           // rather than inventing a second, bespoke retry policy for it.
-          logger.error(`Failed to advance offset for a recovered parked event at ${at} - will retry`, err, 'ingestion');
+          logger.error(`Failed to advance offset for a recovered parked event at ${at} - will retry`, err, context);
           setTimeout(() => {
             reprobe();
           }, config.reprobeIntervalMs);
@@ -360,10 +417,10 @@ const parkAndReprobe = (params: ParkParams): void => {
         if (transition.justRecovered) {
           logger.log(
             `PII secret store recovered at ${at} - circuit breaker reset, resuming partition ${String(message.partition)}`,
-            'ingestion',
+            context,
           );
         }
-        logResolvedOutcome(outcome, message, logger);
+        logResolvedOutcome(outcome, message, correlationId, logger);
         kafka.resume(message.partition);
         return;
       }
@@ -373,9 +430,10 @@ const parkAndReprobe = (params: ParkParams): void => {
         failureTransition,
         `Circuit breaker tripped: ${String(failureTransition.consecutiveFailures)} consecutive PII secret failures - consumption paused on the affected partition(s) pending recovery`,
         logger,
+        context,
       );
     } catch (err) {
-      logger.error(`Unhandled failure reprobing a parked event at ${at}`, err, 'ingestion');
+      logger.error(`Unhandled failure reprobing a parked event at ${at}`, err, context);
     }
     setTimeout(() => {
       reprobe();
@@ -398,24 +456,35 @@ const parkAndReprobe = (params: ParkParams): void => {
  * (engineering-rules.md §5) - the same finding this story's own
  * `pii-secret.client.ts` and `tokenization.service.ts` already act on.
  */
-const logIngestionSkip = (outcome: SkippedOutcome, at: string, logger: Logger): void => {
+/**
+ * **No `eventType` anywhere in this function, deliberately** - every reason
+ * handled here fires *before* Phase 2's own classification ever resolves
+ * one (`ingestion.service.ts`'s own `processRecord`: `unreadable` fails at
+ * parsing, `fx-quote-rejected`/`egress` are decided before classification
+ * runs at all, and `unclassifiable`/`party-lookup` *are* classification's own
+ * outcome, not a case where it succeeded). Passing a fabricated value would
+ * misrepresent exactly the gap `envelope-pipeline.service.ts`'s own comment
+ * on `EnvelopePipelineOutcome` names for the reasons that *do* have one.
+ */
+const logIngestionSkip = (outcome: SkippedOutcome, at: string, correlationId: string, logger: Logger): void => {
+  const base: LogContext = { correlationId, serviceOperation: 'ingestion.classification' };
   switch (outcome.reason) {
     case 'unreadable':
       // "log, alert" (plan.md §5) - see the module comment on why this is error-level, not a wired alert.
-      logger.error(`Unreadable record at ${at}: ${outcome.detail}`, undefined, 'ingestion');
+      logger.error(`Unreadable record at ${at}: ${outcome.detail}`, undefined, base);
       return;
     case 'fx-quote-rejected':
       // Must not read identically to the debug-level structural skips below (plan.md §5).
-      logger.warn(`FX-quote rejected before the primary quote stage at ${at} - no message forwarded`, 'ingestion');
+      logger.warn(`FX-quote rejected before the primary quote stage at ${at} - no message forwarded`, base);
       return;
     case 'unclassifiable':
       // D2's own assumption is zero exceptions in every capture available - a real hit here is worth an operator's attention.
-      logger.warn(`Unclassifiable record at ${at}`, 'ingestion');
+      logger.warn(`Unclassifiable record at ${at}`, base);
       return;
     default:
       // 'egress' | 'party-lookup' - expected, not an error
       // (engineering-rules.md §6.1's "structural skip"): never logged above debug.
-      logger.debug(`Skipped (${outcome.reason}) at ${at}`, 'ingestion');
+      logger.debug(`Skipped (${outcome.reason}) at ${at}`, base);
   }
 };
 
@@ -439,13 +508,21 @@ const logIngestionSkip = (outcome: SkippedOutcome, at: string, logger: Logger): 
  * construction site in `envelope-pipeline.service.ts` for the four reasons
  * handled below supplies a required `string`, never `undefined`.
  */
-const logEnvelopeSkip = (outcome: SkippedOutcome, at: string, logger: Logger): void => {
+/**
+ * **`eventType` *is* known for every reason handled here**, unlike
+ * `logIngestionSkip` above - Phase 2's classification already succeeded by
+ * the time any of these five fire (`envelope-pipeline.service.ts`'s own
+ * comment on `EnvelopePipelineOutcome`); `outcome.eventType` is threaded
+ * straight through rather than re-derived.
+ */
+const logEnvelopeSkip = (outcome: SkippedOutcome, at: string, correlationId: string, logger: Logger): void => {
+  const base: LogContext = { correlationId, eventType: outcome.eventType, serviceOperation: 'ingestion.envelope' };
   switch (outcome.reason) {
     case 'missing-signature':
       // US-MLA-05 AC: "logged as a security event, alert raised" - `SECURITY`
       // marks the log line so it is greppable/routable distinctly from an
       // ordinary error, pending Phase 6's real alert channel (plan.md §9).
-      logger.error(`SECURITY: missing FSPIOP-Signature at ${at}`, undefined, 'ingestion');
+      logger.error(`SECURITY: missing FSPIOP-Signature at ${at}`, undefined, { ...base, serviceOperation: 'ingestion.jws' });
       return;
     case 'invalid-signature':
       // Same permanent-failure, security-alert shape as a missing header
@@ -453,7 +530,10 @@ const logEnvelopeSkip = (outcome: SkippedOutcome, at: string, logger: Logger): v
       // distinguished from each other in the alert, only from a
       // key-source outage (below), which is the one distinction this
       // story requires.
-      logger.error(`SECURITY: invalid FSPIOP-Signature at ${at}: ${outcome.detail}`, undefined, 'ingestion');
+      logger.error(`SECURITY: invalid FSPIOP-Signature at ${at}: ${outcome.detail}`, undefined, {
+        ...base,
+        serviceOperation: 'ingestion.jws',
+      });
       return;
     case 'key-source-unavailable':
       // Deliberately NOT logged as a security event: this is an
@@ -461,16 +541,16 @@ const logEnvelopeSkip = (outcome: SkippedOutcome, at: string, logger: Logger): v
       // Conflating the two is exactly the failure mode US-MLA-05 names -
       // an outage silently manifesting as "every event has an invalid
       // signature."
-      logger.error(`Public-key store unavailable at ${at}: ${outcome.detail}`, undefined, 'ingestion');
+      logger.error(`Public-key store unavailable at ${at}: ${outcome.detail}`, undefined, { ...base, serviceOperation: 'ingestion.jws' });
       return;
     case 'incomplete-envelope':
-      logger.error(`Incomplete envelope at ${at}: ${outcome.detail}`, undefined, 'ingestion');
+      logger.error(`Incomplete envelope at ${at}: ${outcome.detail}`, undefined, base);
       return;
     default:
       // 'invalid-envelope-schema' - not expected to ever fire; see
       // envelope-pipeline.service.ts's own comment on why this check is
       // defensive, not load-bearing.
-      logger.error(`Envelope failed schema validation at ${at}: ${outcome.detail}`, undefined, 'ingestion');
+      logger.error(`Envelope failed schema validation at ${at}: ${outcome.detail}`, undefined, base);
   }
 };
 
@@ -495,7 +575,7 @@ const logPpaPermanentRejection = (
   logger.error(
     `PPA rejected the envelope at ${at} with HTTP ${String(delivery.status)} - permanent, advancing. Envelope: ${JSON.stringify(envelope)}`,
     undefined,
-    'ingestion',
+    { correlationId: envelope.correlationId, eventType: envelope.eventType, serviceOperation: 'ingestion.ppa-delivery' },
   );
 };
 
@@ -569,17 +649,27 @@ interface PpaParkParams {
 const parkAndReprobePpa = (params: PpaParkParams): void => {
   const { envelope, delivery, message, at, kafka, logger, ppaClient, reprobeIntervalMs, breaker } = params;
   const { partition } = message;
+  // The envelope already carries both fields - nothing to thread through
+  // separately the way the PII secret's own `parkAndReprobe` needs
+  // `ParkParams.correlationId`/`eventType` (its own path has no envelope
+  // yet at the point it parks).
+  const context: LogContext = {
+    correlationId: envelope.correlationId,
+    eventType: envelope.eventType,
+    serviceOperation: 'ingestion.ppa-delivery',
+  };
 
   const burstTransition = breaker.recordFailure(partition);
   logger.error(
     `${describePpaFailure(delivery)} at ${at} after retrying - parking event, pausing partition ${String(partition)} until it recovers`,
     undefined,
-    'ingestion',
+    context,
   );
   logTripIfJust(
     burstTransition,
     `Circuit breaker tripped for partition ${String(partition)}: ${String(burstTransition.consecutiveFailures)} consecutive PPA delivery failures - consumption paused on this partition pending recovery`,
     logger,
+    context,
   );
   kafka.pause(partition);
 
@@ -592,7 +682,7 @@ const parkAndReprobePpa = (params: PpaParkParams): void => {
       // this handler" elsewhere) - reprobing again on the same timer
       // retries the commit along with everything else, rather than
       // inventing a second, bespoke retry policy for it.
-      logger.error(`Failed to advance offset for a recovered parked event at ${at} - will retry`, err, 'ingestion');
+      logger.error(`Failed to advance offset for a recovered parked event at ${at} - will retry`, err, context);
       setTimeout(() => {
         reprobe();
       }, reprobeIntervalMs);
@@ -601,10 +691,10 @@ const parkAndReprobePpa = (params: PpaParkParams): void => {
 
     const transition = breaker.recordSuccess(partition);
     if (transition.justRecovered) {
-      logger.log(`PPA recovered at ${at} - circuit breaker reset, resuming partition ${String(partition)}`, 'ingestion');
+      logger.log(`PPA recovered at ${at} - circuit breaker reset, resuming partition ${String(partition)}`, context);
     }
     if (result.outcome === 'success') {
-      logger.log(`Forwarded ${envelope.eventType} (id=${envelope.id}) at ${at}`, 'ingestion');
+      logger.log(`Forwarded ${envelope.eventType} (id=${envelope.id}) at ${at}`, context);
     } else {
       logPpaPermanentRejection(result, envelope, at, logger);
     }
@@ -625,9 +715,10 @@ const parkAndReprobePpa = (params: PpaParkParams): void => {
         failureTransition,
         `Circuit breaker tripped for partition ${String(partition)}: ${String(failureTransition.consecutiveFailures)} consecutive PPA delivery failures - consumption paused on this partition pending recovery`,
         logger,
+        context,
       );
     } catch (err) {
-      logger.error(`Unhandled failure reprobing a parked event at ${at}`, err, 'ingestion');
+      logger.error(`Unhandled failure reprobing a parked event at ${at}`, err, context);
     }
     setTimeout(() => {
       reprobe();
@@ -642,17 +733,21 @@ const parkAndReprobePpa = (params: PpaParkParams): void => {
 const PHASE_2_SKIP_REASONS: ReadonlySet<string> = new Set(['unreadable', 'fx-quote-rejected', 'unclassifiable', 'egress', 'party-lookup']);
 
 /** Logs an already-resolved outcome. Split out from the old `logOutcome` so `createIngestionHandler` can interleave the retry/park logic between computing an outcome and logging it. */
-const logResolvedOutcome = (outcome: EnvelopePipelineOutcome, message: ConsumedMessage, logger: Logger): void => {
+const logResolvedOutcome = (outcome: EnvelopePipelineOutcome, message: ConsumedMessage, correlationId: string, logger: Logger): void => {
   const at = `partition ${String(message.partition)} offset ${message.offset}`;
 
   if (outcome.outcome === 'forwarded') {
-    logger.log(`Forwarded ${outcome.envelope.eventType} (id=${outcome.envelope.id}) at ${at}`, 'ingestion');
+    logger.log(`Forwarded ${outcome.envelope.eventType} (id=${outcome.envelope.id}) at ${at}`, {
+      correlationId: outcome.envelope.correlationId,
+      eventType: outcome.envelope.eventType,
+      serviceOperation: 'ingestion.ppa-delivery',
+    });
     return;
   }
 
   if (PHASE_2_SKIP_REASONS.has(outcome.reason)) {
-    logIngestionSkip(outcome, at, logger);
+    logIngestionSkip(outcome, at, correlationId, logger);
     return;
   }
-  logEnvelopeSkip(outcome, at, logger);
+  logEnvelopeSkip(outcome, at, correlationId, logger);
 };

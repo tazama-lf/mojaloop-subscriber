@@ -55,13 +55,13 @@ export class KafkaClient implements KafkaConnection {
   async connect(): Promise<void> {
     await this.consumer.connect();
     this.connected = true;
-    this.logger.log('Kafka consumer connected', 'KafkaClient.connect');
+    this.logger.log('Kafka consumer connected', { serviceOperation: 'KafkaClient.connect' });
   }
 
   async disconnect(): Promise<void> {
     await this.consumer.disconnect();
     this.connected = false;
-    this.logger.log('Kafka consumer disconnected', 'KafkaClient.disconnect');
+    this.logger.log('Kafka consumer disconnected', { serviceOperation: 'KafkaClient.disconnect' });
   }
 
   isConnected(): boolean {
@@ -76,7 +76,7 @@ export class KafkaClient implements KafkaConnection {
      * last committed offset; it does not reset to the beginning or the end").
      */
     await this.consumer.subscribe({ topic: this.topic, fromBeginning: this.fromBeginning });
-    this.logger.log(`Subscribed to ${this.topic}`, 'KafkaClient.subscribe');
+    this.logger.log(`Subscribed to ${this.topic}`, { serviceOperation: 'KafkaClient.subscribe' });
   }
 
   async run(onMessage: MessageHandler): Promise<void> {
@@ -103,11 +103,11 @@ export class KafkaClient implements KafkaConnection {
 
   pause(partition: number): void {
     this.consumer.pause([{ topic: this.topic, partitions: [partition] }]);
-    this.logger.warn(`Paused partition ${String(partition)}`, 'KafkaClient.pause');
+    this.logger.warn(`Paused partition ${String(partition)}`, { serviceOperation: 'KafkaClient.pause' });
   }
 
   resume(partition: number): void {
     this.consumer.resume([{ topic: this.topic, partitions: [partition] }]);
-    this.logger.log(`Resumed partition ${String(partition)}`, 'KafkaClient.resume');
+    this.logger.log(`Resumed partition ${String(partition)}`, { serviceOperation: 'KafkaClient.resume' });
   }
 }

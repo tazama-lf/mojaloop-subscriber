@@ -58,7 +58,9 @@ export class HttpsPpaClient implements PpaClient {
       cert: readFileSync(config.clientCertPath),
       ca: readFileSync(config.caCertPath),
     };
-    this.logger.debug(`PPA client configured for ${this.host}:${this.port}, ${String(this.timeoutMs)}ms per-call timeout`, 'ppa');
+    this.logger.debug(`PPA client configured for ${this.host}:${this.port}, ${String(this.timeoutMs)}ms per-call timeout`, {
+      serviceOperation: 'ppa',
+    });
   }
 
   async deliver(envelope: EventEnvelope): Promise<PpaDeliveryResult> {
