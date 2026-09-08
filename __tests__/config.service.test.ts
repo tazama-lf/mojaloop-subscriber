@@ -76,6 +76,18 @@ describe('loadConfiguration', () => {
     it('reads from process.env when no environment is supplied', () => {
       expect(loadConfiguration().functionName).toBeDefined();
     });
+
+    it("defaults the alert sink to metrics-only - no webhook URL, per plan.md §9's own Blocked note that R-37 (destination/routing) is still open with CCH", () => {
+      expect(loadConfiguration({}).alert).toEqual({ webhookUrl: undefined, webhookTimeoutMs: 3000 });
+    });
+  });
+
+  describe('alert (Phase 6 §9 checklist item 4)', () => {
+    it('reads a configured webhook URL and timeout - the sink is configurable (N6), never a guessed destination', () => {
+      const config = loadConfiguration({ ALERT_WEBHOOK_URL: 'https://alerts.example/hooks/cch-mla', ALERT_WEBHOOK_TIMEOUT_MS: '5000' });
+
+      expect(config.alert).toEqual({ webhookUrl: 'https://alerts.example/hooks/cch-mla', webhookTimeoutMs: 5000 });
+    });
   });
 
   describe('supplied values', () => {

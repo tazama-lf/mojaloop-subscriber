@@ -26,6 +26,8 @@ const DEFAULT_PII_CIRCUIT_BREAKER_THRESHOLD = 5;
 const DEFAULT_PII_REPROBE_INTERVAL_MS = 10_000;
 /** Phase 6 (`plan.md` §9): frequent enough for a useful lag signal, infrequent enough not to hammer the broker's admin API - matches the PPA/PII reprobe intervals' own magnitude. */
 const DEFAULT_KAFKA_LAG_POLL_INTERVAL_MS = 10_000;
+/** Phase 6's alert-webhook sink (`AlertConfig`) - short, since a slow/unreachable alert destination must never hold up the pipeline it is reporting on; the delivery itself is fire-and-forget regardless (`clients/alert.client.ts`). */
+const DEFAULT_ALERT_WEBHOOK_TIMEOUT_MS = 3000;
 const NO_BROKERS = 0;
 
 /** pino's level names. An unrecognised level is a config error, not a silent fallback to `info`. */
@@ -164,6 +166,18 @@ const loadPii = (env: Environment): Configuration['pii'] => ({
   reprobeIntervalMs: readNumber(env, 'PII_REPROBE_INTERVAL_MS', DEFAULT_PII_REPROBE_INTERVAL_MS),
 });
 
+/**
+ * `webhookUrl` has no default, deliberately (`AlertConfig`'s own comment) -
+ * unset means the metrics-based sink alone is active, which is a complete
+ * and correct configuration, not a degraded one. `read`, not
+ * `readRequiredString`: an unset webhook is the expected default, not a
+ * missing required value.
+ */
+const loadAlert = (env: Environment): Configuration['alert'] => ({
+  webhookUrl: read(env, 'ALERT_WEBHOOK_URL'),
+  webhookTimeoutMs: readNumber(env, 'ALERT_WEBHOOK_TIMEOUT_MS', DEFAULT_ALERT_WEBHOOK_TIMEOUT_MS),
+});
+
 export const loadConfiguration = (env: Environment = process.env): Configuration => ({
   functionName: readString(env, 'FUNCTION_NAME', 'cch-mla'),
   nodeEnv: readString(env, 'NODE_ENV', 'dev'),
@@ -175,4 +189,5 @@ export const loadConfiguration = (env: Environment = process.env): Configuration
   ppa: loadPpa(env),
   jws: loadJws(env),
   pii: loadPii(env),
+  alert: loadAlert(env),
 });

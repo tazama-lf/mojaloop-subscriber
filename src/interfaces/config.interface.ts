@@ -92,6 +92,24 @@ export interface PiiConfig {
   reprobeIntervalMs: number;
 }
 
+/**
+ * Phase 6's fourth checklist item (`plan.md` §9). **The sink is deliberately
+ * configurable, not a hardcoded destination** (N6; `plan.md` §9's own
+ * Blocked note: "leave the alert sink configurable") - R-37 (alerting
+ * destination/routing) is still open with CCH. The metrics-based path
+ * (`mla_alerts_total{type,severity}`, `clients/metrics.client.ts`) is always
+ * active regardless of this config, and is the primary sink for a
+ * Prometheus/Alertmanager stack (IDD §10) - a rule watches the counter, no
+ * destination decision required to build it. `webhookUrl` is a second,
+ * optional direct-notification sink for when a concrete destination exists
+ * (Slack/PagerDuty/a generic webhook receiver) before Alertmanager rules are
+ * authored - unset by default, since no destination is decided yet.
+ */
+export interface AlertConfig {
+  webhookUrl?: string;
+  webhookTimeoutMs: number;
+}
+
 export interface Configuration {
   functionName: string;
   nodeEnv: string;
@@ -103,4 +121,5 @@ export interface Configuration {
   ppa: PpaConfig;
   jws: JwsConfig;
   pii: PiiConfig;
+  alert: AlertConfig;
 }

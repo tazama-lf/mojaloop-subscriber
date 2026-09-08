@@ -5,6 +5,7 @@ import * as envelopeSchemaValidatorService from '../src/services/envelope-schema
 import * as ingestionService from '../src/services/ingestion.service';
 import * as jwsVerificationService from '../src/services/jws-verification.service';
 import { PpaCircuitBreaker } from '../src/services/ppa-circuit-breaker.service';
+import type { Alert } from '../src/interfaces/alert.interface';
 import type { AuditRecordBody } from '../src/interfaces/audit-record.interface';
 import type { Configuration } from '../src/interfaces/config.interface';
 import type { ConsumedMessage, KafkaConnection, MessageHandler } from '../src/interfaces/kafka.interface';
@@ -61,7 +62,16 @@ const buildMetrics = (): jest.Mocked<Metrics> => ({
   setPartitionPaused: jest.fn(),
   setConsumerLag: jest.fn(),
   observeAckLatencyMs: jest.fn(),
+  incrementAlert: jest.fn(),
   render: jest.fn(),
+});
+/** Phase 6's fourth checklist item (`plan.md` §9) - the `Alert` port fake, same role as `buildLogger`/`buildMetrics` above; real sink behaviour (the metrics counter, the optional webhook) is `alert.client.test.ts`'s own job. */
+const buildAlert = (): jest.Mocked<Alert> => ({
+  raiseSecurityAlert: jest.fn(),
+  raiseRejectionAlert: jest.fn(),
+  raiseRetryExhaustionAlert: jest.fn(),
+  raiseBreakerTripAlert: jest.fn(),
+  raiseTokenizationFailureAlert: jest.fn(),
 });
 /**
  * Real JWS verification is `jws-verification.service.test.ts`'s job, not
@@ -114,11 +124,13 @@ const buildForwardingHandler = (
   ppaRetry = buildPpaRetryConfig(),
   ppaBreaker = buildPpaBreaker(),
   metrics: jest.Mocked<Metrics> = buildMetrics(),
+  alert: jest.Mocked<Alert> = buildAlert(),
 ): MessageHandler => {
   const handler = createIngestionHandler({
     kafka,
     logger,
     metrics,
+    alert,
     keyStore: buildKeyStore(),
     secretStore: buildSecretStore(),
     piiRetry: buildPiiRetryConfig(),
@@ -139,6 +151,7 @@ describe("createIngestionHandler - advances the offset unconditionally, logs dis
       kafka,
       logger,
       metrics: buildMetrics(),
+      alert: buildAlert(),
       keyStore: buildKeyStore(),
       secretStore: buildSecretStore(),
       piiRetry: buildPiiRetryConfig(),
@@ -169,6 +182,7 @@ describe("createIngestionHandler - advances the offset unconditionally, logs dis
       kafka,
       logger,
       metrics: buildMetrics(),
+      alert: buildAlert(),
       keyStore: buildKeyStore(),
       secretStore: buildSecretStore(),
       piiRetry: buildPiiRetryConfig(),
@@ -195,6 +209,7 @@ describe("createIngestionHandler - advances the offset unconditionally, logs dis
       kafka,
       logger,
       metrics: buildMetrics(),
+      alert: buildAlert(),
       keyStore: buildKeyStore(),
       secretStore: buildSecretStore(),
       piiRetry: buildPiiRetryConfig(),
@@ -222,6 +237,7 @@ describe("createIngestionHandler - advances the offset unconditionally, logs dis
       kafka,
       logger,
       metrics: buildMetrics(),
+      alert: buildAlert(),
       keyStore: buildKeyStore(),
       secretStore: buildSecretStore(),
       piiRetry: buildPiiRetryConfig(),
@@ -247,30 +263,40 @@ describe("createIngestionHandler - advances the offset unconditionally, logs dis
   it.each([
     ['postQuotes', 'egress', 'egress'],
     ['putPartiesByTypeAndID', 'start', 'party-lookup'],
-  ] as const)('logs at debug and advances for a %s/%s skip (reason: %s) - expected, never an error', async (operation, action, reason) => {
-    const kafka = buildKafka();
-    const logger = buildLogger();
-    const handler = createIngestionHandler({
-      kafka,
-      logger,
-      metrics: buildMetrics(),
-      keyStore: buildKeyStore(),
-      secretStore: buildSecretStore(),
-      piiRetry: buildPiiRetryConfig(),
-      breaker: buildBreaker(),
-      ppaClient: buildPpaClient(),
-      ppaRetry: buildPpaRetryConfig(),
-      ppaBreaker: buildPpaBreaker(),
-    });
+  ] as const)(
+    'logs at debug and advances for a %s/%s skip (reason: %s) - expected, never an error, never alerted (engineering-rules.md §9: structural skips do not alert)',
+    async (operation, action, reason) => {
+      const kafka = buildKafka();
+      const logger = buildLogger();
+      const alert = buildAlert();
+      const handler = createIngestionHandler({
+        kafka,
+        logger,
+        metrics: buildMetrics(),
+        alert,
+        keyStore: buildKeyStore(),
+        secretStore: buildSecretStore(),
+        piiRetry: buildPiiRetryConfig(),
+        breaker: buildBreaker(),
+        ppaClient: buildPpaClient(),
+        ppaRetry: buildPpaRetryConfig(),
+        ppaBreaker: buildPpaBreaker(),
+      });
 
-    await handler(toMessage(findRecord(cases, operation, action)));
+      await handler(toMessage(findRecord(cases, operation, action)));
 
-    expect(logger.debug).toHaveBeenCalledWith(expect.stringContaining(`Skipped (${reason})`), {
-      correlationId: expect.any(String),
-      serviceOperation: 'ingestion.classification',
-    });
-    expect(kafka.advance).toHaveBeenCalled();
-  });
+      expect(logger.debug).toHaveBeenCalledWith(expect.stringContaining(`Skipped (${reason})`), {
+        correlationId: expect.any(String),
+        serviceOperation: 'ingestion.classification',
+      });
+      expect(kafka.advance).toHaveBeenCalled();
+      expect(alert.raiseSecurityAlert).not.toHaveBeenCalled();
+      expect(alert.raiseRejectionAlert).not.toHaveBeenCalled();
+      expect(alert.raiseRetryExhaustionAlert).not.toHaveBeenCalled();
+      expect(alert.raiseBreakerTripAlert).not.toHaveBeenCalled();
+      expect(alert.raiseTokenizationFailureAlert).not.toHaveBeenCalled();
+    },
+  );
 
   it("never lets an exception escape - an advance failure is caught and logged, not thrown (the port's own contract)", async () => {
     const kafka: MockKafka = { advance: jest.fn().mockRejectedValue(new Error('broker unreachable')), pause: jest.fn(), resume: jest.fn() };
@@ -279,6 +305,7 @@ describe("createIngestionHandler - advances the offset unconditionally, logs dis
       kafka,
       logger,
       metrics: buildMetrics(),
+      alert: buildAlert(),
       keyStore: buildKeyStore(),
       secretStore: buildSecretStore(),
       piiRetry: buildPiiRetryConfig(),
@@ -300,13 +327,15 @@ describe("createIngestionHandler - advances the offset unconditionally, logs dis
     verifySpy.mockRestore();
   });
 
-  it('logs a SECURITY-marked error and advances for a missing signature (US-MLA-05 AC)', async () => {
+  it('logs a SECURITY-marked error, raises a security alert, and advances for a missing signature (US-MLA-05 AC; plan.md §9 checklist item 4)', async () => {
     const kafka = buildKafka();
     const logger = buildLogger();
+    const alert = buildAlert();
     const handler = createIngestionHandler({
       kafka,
       logger,
       metrics: buildMetrics(),
+      alert,
       keyStore: buildKeyStore(),
       secretStore: buildSecretStore(),
       piiRetry: buildPiiRetryConfig(),
@@ -321,22 +350,22 @@ describe("createIngestionHandler - advances the offset unconditionally, logs dis
 
     // eventType IS known here (classification already succeeded by the time
     // JWS runs) - the exact gap this phase's own envelope-pipeline fix closed.
-    expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('SECURITY: missing FSPIOP-Signature'), undefined, {
-      correlationId: expect.any(String),
-      eventType: 'QUOTE',
-      serviceOperation: 'ingestion.jws',
-    });
+    const context = { correlationId: expect.any(String) as string, eventType: 'QUOTE', serviceOperation: 'ingestion.jws' };
+    expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('SECURITY: missing FSPIOP-Signature'), undefined, context);
+    expect(alert.raiseSecurityAlert).toHaveBeenCalledWith(expect.stringContaining('SECURITY: missing FSPIOP-Signature'), context);
     expect(kafka.advance).toHaveBeenCalled();
     verifySpy.mockRestore();
   });
 
-  it('logs a SECURITY-marked error and advances for an invalid signature, carrying the reason (US-MLA-05 AC)', async () => {
+  it('logs a SECURITY-marked error, raises a security alert, and advances for an invalid signature, carrying the reason (US-MLA-05 AC; plan.md §9 checklist item 4)', async () => {
     const kafka = buildKafka();
     const logger = buildLogger();
+    const alert = buildAlert();
     const handler = createIngestionHandler({
       kafka,
       logger,
       metrics: buildMetrics(),
+      alert,
       keyStore: buildKeyStore(),
       secretStore: buildSecretStore(),
       piiRetry: buildPiiRetryConfig(),
@@ -354,17 +383,20 @@ describe("createIngestionHandler - advances the offset unconditionally, logs dis
     const [message] = logger.error.mock.calls[0] as [string];
     expect(message).toContain('SECURITY: invalid FSPIOP-Signature');
     expect(message).toContain('signature does not match body/key');
+    expect(alert.raiseSecurityAlert).toHaveBeenCalledWith(message, expect.objectContaining({ serviceOperation: 'ingestion.jws' }));
     expect(kafka.advance).toHaveBeenCalled();
     verifySpy.mockRestore();
   });
 
-  it('logs a plain (non-SECURITY) error and advances for a key-source outage - the distinction US-MLA-05 requires from a genuine signature failure', async () => {
+  it('logs a plain (non-SECURITY) error, raises no security alert, and advances for a key-source outage - the distinction US-MLA-05 requires from a genuine signature failure', async () => {
     const kafka = buildKafka();
     const logger = buildLogger();
+    const alert = buildAlert();
     const handler = createIngestionHandler({
       kafka,
       logger,
       metrics: buildMetrics(),
+      alert,
       keyStore: buildKeyStore(),
       secretStore: buildSecretStore(),
       piiRetry: buildPiiRetryConfig(),
@@ -382,6 +414,13 @@ describe("createIngestionHandler - advances the offset unconditionally, logs dis
     const [message] = logger.error.mock.calls[0] as [string];
     expect(message).toContain('Public-key store unavailable');
     expect(message).not.toContain('SECURITY');
+    // A key-source outage is an infrastructure fault, not one of the five
+    // named alert conditions (plan.md §9) - no alert method fires at all.
+    expect(alert.raiseSecurityAlert).not.toHaveBeenCalled();
+    expect(alert.raiseRejectionAlert).not.toHaveBeenCalled();
+    expect(alert.raiseRetryExhaustionAlert).not.toHaveBeenCalled();
+    expect(alert.raiseBreakerTripAlert).not.toHaveBeenCalled();
+    expect(alert.raiseTokenizationFailureAlert).not.toHaveBeenCalled();
     expect(kafka.advance).toHaveBeenCalled();
     verifySpy.mockRestore();
   });
@@ -393,6 +432,7 @@ describe("createIngestionHandler - advances the offset unconditionally, logs dis
       kafka,
       logger,
       metrics: buildMetrics(),
+      alert: buildAlert(),
       keyStore: buildKeyStore(),
       secretStore: buildSecretStore(),
       piiRetry: buildPiiRetryConfig(),
@@ -426,6 +466,7 @@ describe("createIngestionHandler - advances the offset unconditionally, logs dis
       kafka,
       logger,
       metrics: buildMetrics(),
+      alert: buildAlert(),
       keyStore: buildKeyStore(),
       secretStore: buildSecretStore(),
       piiRetry: buildPiiRetryConfig(),
@@ -493,12 +534,13 @@ describe('createIngestionHandler - the PPA delivery gate for a forwarded record 
     expect(kafka.pause).not.toHaveBeenCalled();
   });
 
-  it('on a client-error (4xx): logs the full envelope, advances immediately, never pauses or retries (US-MLA-07 AC)', async () => {
+  it('on a client-error (4xx): logs the full envelope, raises a rejection alert without the full envelope, advances immediately, never pauses or retries (US-MLA-07 AC; plan.md §9 checklist item 4)', async () => {
     const kafka = buildKafka();
     const logger = buildLogger();
+    const alert = buildAlert();
     const result: PpaDeliveryResult = { outcome: 'client-error', status: 400, body: '{"error":"bad envelope"}' };
     const ppaClient = buildPpaClient(result);
-    const handler = buildForwardingHandler(ppaClient, kafka, logger);
+    const handler = buildForwardingHandler(ppaClient, kafka, logger, undefined, undefined, undefined, alert);
 
     await handler(toMessage(findRecord(cases, 'postQuotes', 'start')));
 
@@ -512,6 +554,18 @@ describe('createIngestionHandler - the PPA delivery gate for a forwarded record 
     // serialized envelope's own body, distinct from anything a summary log line would include.
     expect(message).toContain('"eventType":"QUOTE"');
     expect(message).toContain('"body":{');
+    // N7 / this codebase's own extension of it to the alert sink (`logPpaPermanentRejection`'s
+    // comment): the alert carries the identifying fields only, never the full serialized envelope
+    // the log line above carries.
+    expect(alert.raiseRejectionAlert).toHaveBeenCalledTimes(1);
+    const [alertMessage, alertContext] = alert.raiseRejectionAlert.mock.calls[0] as [string, unknown];
+    expect(alertMessage).toContain('HTTP 400');
+    expect(alertMessage).not.toContain('"body":{');
+    expect(alertContext).toEqual({
+      correlationId: expect.any(String) as string,
+      eventType: 'QUOTE',
+      serviceOperation: 'ingestion.ppa-delivery',
+    });
   });
 
   it.each([
@@ -520,12 +574,13 @@ describe('createIngestionHandler - the PPA delivery gate for a forwarded record 
     ['tls-handshake-failure', { outcome: 'tls-handshake-failure', reason: 'socket hang up' } as PpaDeliveryResult, 'socket hang up'],
     ['network-error', { outcome: 'network-error', reason: 'connect ECONNREFUSED' } as PpaDeliveryResult, 'connect ECONNREFUSED'],
   ] as const)(
-    'on a %s delivery result: parks the event, pauses the partition, never advances, and names the reason in the park alert',
+    'on a %s delivery result: parks the event, pauses the partition, never advances, and raises a retry-exhaustion alert naming the reason (plan.md §9 checklist item 4)',
     async (_kind, result, expectedText) => {
       const kafka = buildKafka();
       const logger = buildLogger();
+      const alert = buildAlert();
       const ppaClient = buildPpaClient(result);
-      const handler = buildForwardingHandler(ppaClient, kafka, logger, buildPpaRetryConfig({ maxRetries: 0 }));
+      const handler = buildForwardingHandler(ppaClient, kafka, logger, buildPpaRetryConfig({ maxRetries: 0 }), undefined, undefined, alert);
 
       await handler(toMessage(findRecord(cases, 'postQuotes', 'start')));
 
@@ -534,6 +589,10 @@ describe('createIngestionHandler - the PPA delivery gate for a forwarded record 
       const [message] = logger.error.mock.calls[0] as [string];
       expect(message).toContain(expectedText);
       expect(message).toContain('parking event');
+      expect(alert.raiseRetryExhaustionAlert).toHaveBeenCalledWith(
+        message,
+        expect.objectContaining({ serviceOperation: 'ingestion.ppa-delivery' }),
+      );
     },
   );
 });
@@ -715,6 +774,7 @@ describe('createIngestionHandler - PII secret retry, park, and circuit breaker (
       kafka,
       logger,
       metrics: buildMetrics(),
+      alert: buildAlert(),
       keyStore: buildKeyStore(),
       secretStore,
       piiRetry: config,
@@ -739,9 +799,10 @@ describe('createIngestionHandler - PII secret retry, park, and circuit breaker (
     verifySpy.mockRestore();
   });
 
-  it('parks after exhausting the retry burst - pauses the partition, does not advance', async () => {
+  it('parks after exhausting the retry burst - pauses the partition, does not advance, raises a retry-exhaustion alert', async () => {
     const kafka = buildKafka();
     const logger = buildLogger();
+    const alert = buildAlert();
     const breaker = buildBreaker(5);
     const config = buildPiiRetryConfig({ circuitBreakerThreshold: 5 });
     const secretStore = alwaysUnavailable();
@@ -749,6 +810,7 @@ describe('createIngestionHandler - PII secret retry, park, and circuit breaker (
       kafka,
       logger,
       metrics: buildMetrics(),
+      alert,
       keyStore: buildKeyStore(),
       secretStore,
       piiRetry: config,
@@ -767,14 +829,17 @@ describe('createIngestionHandler - PII secret retry, park, and circuit breaker (
     expect(kafka.pause).toHaveBeenCalledWith(2);
     expect(kafka.advance).not.toHaveBeenCalled();
     expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('parking event, pausing partition 2'), undefined, piiContext);
+    expect(alert.raiseRetryExhaustionAlert).toHaveBeenCalledWith(expect.stringContaining('parking event, pausing partition 2'), piiContext);
     // Below the threshold (5) after just the burst's own single count - no trip yet.
     expect(logger.error).not.toHaveBeenCalledWith(expect.stringContaining('Circuit breaker tripped'), undefined, piiContext);
+    expect(alert.raiseBreakerTripAlert).not.toHaveBeenCalled();
     verifySpy.mockRestore();
   });
 
-  it('trips the breaker exactly once, at the configured threshold, and never re-logs the trip on later failures', async () => {
+  it('trips the breaker exactly once, at the configured threshold, raises exactly one breaker-trip alert, and never re-raises on later failures', async () => {
     const kafka = buildKafka();
     const logger = buildLogger();
+    const alert = buildAlert();
     const breaker = buildBreaker(1);
     const config = buildPiiRetryConfig({ circuitBreakerThreshold: 1, reprobeIntervalMs: 20 });
     const secretStore = alwaysUnavailable();
@@ -782,6 +847,7 @@ describe('createIngestionHandler - PII secret retry, park, and circuit breaker (
       kafka,
       logger,
       metrics: buildMetrics(),
+      alert,
       keyStore: buildKeyStore(),
       secretStore,
       piiRetry: config,
@@ -796,18 +862,25 @@ describe('createIngestionHandler - PII secret retry, park, and circuit breaker (
     await flushBurst();
     await settled;
 
+    const tripContext = { correlationId: expect.any(String), eventType: 'QUOTE', serviceOperation: 'ingestion.pii' };
     expect(logger.error).toHaveBeenCalledWith(
       expect.stringContaining('Circuit breaker tripped: 1 consecutive PII secret failures'),
       undefined,
-      { correlationId: expect.any(String), eventType: 'QUOTE', serviceOperation: 'ingestion.pii' },
+      tripContext,
+    );
+    expect(alert.raiseBreakerTripAlert).toHaveBeenCalledWith(
+      expect.stringContaining('Circuit breaker tripped: 1 consecutive PII secret failures'),
+      tripContext,
     );
     const tripCallsAfterBurst = logger.error.mock.calls.filter((call) => String(call[0]).includes('Circuit breaker tripped')).length;
     expect(tripCallsAfterBurst).toBe(1);
+    expect(alert.raiseBreakerTripAlert).toHaveBeenCalledTimes(1);
 
     // Two more failed reprobes - still tripped, but the trip message must not repeat.
     await jest.advanceTimersByTimeAsync(config.reprobeIntervalMs * 2);
     const tripCallsAfterReprobes = logger.error.mock.calls.filter((call) => String(call[0]).includes('Circuit breaker tripped')).length;
     expect(tripCallsAfterReprobes).toBe(1);
+    expect(alert.raiseBreakerTripAlert).toHaveBeenCalledTimes(1);
     verifySpy.mockRestore();
   });
 
@@ -822,6 +895,7 @@ describe('createIngestionHandler - PII secret retry, park, and circuit breaker (
       kafka,
       logger,
       metrics: buildMetrics(),
+      alert: buildAlert(),
       keyStore: buildKeyStore(),
       secretStore,
       piiRetry: config,
@@ -862,6 +936,7 @@ describe('createIngestionHandler - PII secret retry, park, and circuit breaker (
       kafka,
       logger,
       metrics: buildMetrics(),
+      alert: buildAlert(),
       keyStore: buildKeyStore(),
       secretStore,
       piiRetry: config,
@@ -915,6 +990,7 @@ describe('createIngestionHandler - PII secret retry, park, and circuit breaker (
       kafka,
       logger,
       metrics: buildMetrics(),
+      alert: buildAlert(),
       keyStore: buildKeyStore(),
       secretStore,
       piiRetry: config,
@@ -982,11 +1058,20 @@ describe('createIngestionHandler - PPA delivery park, reprobe, and per-partition
     await jest.advanceTimersByTimeAsync(1);
   };
 
-  it('parks after exhausting the retry burst - pauses the partition, does not advance', async () => {
+  it('parks after exhausting the retry burst - pauses the partition, does not advance, raises a retry-exhaustion alert', async () => {
     const kafka = buildKafka();
     const logger = buildLogger();
+    const alert = buildAlert();
     const ppaClient = buildPpaClient({ outcome: 'server-error', status: 503, body: '' });
-    const handler = buildForwardingHandler(ppaClient, kafka, logger, buildPpaRetryConfig({ maxRetries: 2, reprobeIntervalMs: 20 }));
+    const handler = buildForwardingHandler(
+      ppaClient,
+      kafka,
+      logger,
+      buildPpaRetryConfig({ maxRetries: 2, reprobeIntervalMs: 20 }),
+      undefined,
+      undefined,
+      alert,
+    );
 
     const settled = handler(toMessage(findRecord(cases, 'postQuotes', 'start')));
     await flushBurst();
@@ -996,34 +1081,44 @@ describe('createIngestionHandler - PPA delivery park, reprobe, and per-partition
     expect(kafka.pause).toHaveBeenCalledWith(2);
     expect(kafka.advance).not.toHaveBeenCalled();
     expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('parking event, pausing partition 2'), undefined, ppaContext);
+    expect(alert.raiseRetryExhaustionAlert).toHaveBeenCalledWith(expect.stringContaining('parking event, pausing partition 2'), ppaContext);
     // Below the threshold (5, the default) after just the burst's own single count - no trip yet.
     expect(logger.error).not.toHaveBeenCalledWith(expect.stringContaining('Circuit breaker tripped'), undefined, ppaContext);
+    expect(alert.raiseBreakerTripAlert).not.toHaveBeenCalled();
   });
 
-  it('trips the breaker exactly once, at the configured threshold, and never re-logs the trip on later failures', async () => {
+  it('trips the breaker exactly once, at the configured threshold, raises exactly one breaker-trip alert, and never re-raises on later failures', async () => {
     const kafka = buildKafka();
     const logger = buildLogger();
+    const alert = buildAlert();
     const ppaBreaker = buildPpaBreaker(1);
     const ppaClient = buildPpaClient({ outcome: 'server-error', status: 503, body: '' });
     const config = buildPpaRetryConfig({ maxRetries: 2, reprobeIntervalMs: 20 });
-    const handler = buildForwardingHandler(ppaClient, kafka, logger, config, ppaBreaker);
+    const handler = buildForwardingHandler(ppaClient, kafka, logger, config, ppaBreaker, undefined, alert);
 
     const settled = handler(toMessage(findRecord(cases, 'postQuotes', 'start')));
     await flushBurst();
     await settled;
 
+    const tripContext = { correlationId: expect.any(String), eventType: 'QUOTE', serviceOperation: 'ingestion.ppa-delivery' };
     expect(logger.error).toHaveBeenCalledWith(
       expect.stringContaining('Circuit breaker tripped for partition 2: 1 consecutive PPA delivery failures'),
       undefined,
-      { correlationId: expect.any(String), eventType: 'QUOTE', serviceOperation: 'ingestion.ppa-delivery' },
+      tripContext,
+    );
+    expect(alert.raiseBreakerTripAlert).toHaveBeenCalledWith(
+      expect.stringContaining('Circuit breaker tripped for partition 2: 1 consecutive PPA delivery failures'),
+      tripContext,
     );
     const tripCallsAfterBurst = logger.error.mock.calls.filter((call) => String(call[0]).includes('Circuit breaker tripped')).length;
     expect(tripCallsAfterBurst).toBe(1);
+    expect(alert.raiseBreakerTripAlert).toHaveBeenCalledTimes(1);
 
     // Two more failed reprobes - still tripped, but the trip message must not repeat.
     await jest.advanceTimersByTimeAsync(config.reprobeIntervalMs * 2);
     const tripCallsAfterReprobes = logger.error.mock.calls.filter((call) => String(call[0]).includes('Circuit breaker tripped')).length;
     expect(tripCallsAfterReprobes).toBe(1);
+    expect(alert.raiseBreakerTripAlert).toHaveBeenCalledTimes(1);
   });
 
   it('a parked event recovers on a later reprobe - advances its own offset, resumes the partition, resets the breaker, logs Forwarded', async () => {
@@ -1217,6 +1312,7 @@ describe('createIngestionHandler - a PII-recovered record still owes PPA a real 
     const kafka = buildKafka();
     const logger = buildLogger();
     const metrics = buildMetrics();
+    const alert = buildAlert();
     const breaker = buildBreaker(5);
     const config = buildPiiRetryConfig({ circuitBreakerThreshold: 5, reprobeIntervalMs: 20 });
     // Unavailable for the initial attempt + both burst retries; available from the first reprobe onward.
@@ -1226,6 +1322,7 @@ describe('createIngestionHandler - a PII-recovered record still owes PPA a real 
       kafka,
       logger,
       metrics,
+      alert,
       keyStore: buildKeyStore(),
       secretStore,
       piiRetry: config,
@@ -1257,6 +1354,7 @@ describe('createIngestionHandler - a PII-recovered record still owes PPA a real 
     const kafka = buildKafka();
     const logger = buildLogger();
     const metrics = buildMetrics();
+    const alert = buildAlert();
     const breaker = buildBreaker(5);
     const config = buildPiiRetryConfig({ circuitBreakerThreshold: 5, reprobeIntervalMs: 20 });
     const secretStore = flakySecretStore(3);
@@ -1265,6 +1363,7 @@ describe('createIngestionHandler - a PII-recovered record still owes PPA a real 
       kafka,
       logger,
       metrics,
+      alert,
       keyStore: buildKeyStore(),
       secretStore,
       piiRetry: config,
@@ -1313,10 +1412,12 @@ describe('createIngestionHandler - metrics (plan.md §9)', () => {
   it('increments mla_skipped_total for a structural (Phase 2) skip reason', async () => {
     const kafka = buildKafka();
     const metrics = buildMetrics();
+    const alert = buildAlert();
     const handler = createIngestionHandler({
       kafka,
       logger: buildLogger(),
       metrics,
+      alert,
       keyStore: buildKeyStore(),
       secretStore: buildSecretStore(),
       piiRetry: buildPiiRetryConfig(),
@@ -1334,10 +1435,12 @@ describe('createIngestionHandler - metrics (plan.md §9)', () => {
   it('increments mla_rejected_total for a permanent (JWS/envelope) rejection reason', async () => {
     const kafka = buildKafka();
     const metrics = buildMetrics();
+    const alert = buildAlert();
     const handler = createIngestionHandler({
       kafka,
       logger: buildLogger(),
       metrics,
+      alert,
       keyStore: buildKeyStore(),
       secretStore: buildSecretStore(),
       piiRetry: buildPiiRetryConfig(),
@@ -1411,6 +1514,7 @@ describe('createIngestionHandler - metrics (plan.md §9)', () => {
     const kafka = buildKafka();
     const logger = buildLogger();
     const metrics = buildMetrics();
+    const alert = buildAlert();
     const breaker = buildBreaker(1);
     const config = buildPiiRetryConfig({ circuitBreakerThreshold: 1, reprobeIntervalMs: 20 });
     const secretStore: jest.Mocked<PiiSecretStore> = {
@@ -1420,6 +1524,7 @@ describe('createIngestionHandler - metrics (plan.md §9)', () => {
       kafka,
       logger,
       metrics,
+      alert,
       keyStore: buildKeyStore(),
       secretStore,
       piiRetry: config,
@@ -1458,10 +1563,11 @@ describe('createIngestionHandler - metrics (plan.md §9)', () => {
     expect(metrics.setPpaBreakerState).toHaveBeenCalledWith(2, true);
   });
 
-  it('increments mla_tokenization_failures_total for every attempt that hits an unavailable secret, including retries', async () => {
+  it('increments mla_tokenization_failures_total and raises a tokenization-failure alert for every attempt that hits an unavailable secret, including retries (plan.md §9 checklist item 4)', async () => {
     const kafka = buildKafka();
     const logger = buildLogger();
     const metrics = buildMetrics();
+    const alert = buildAlert();
     const secretStore: jest.Mocked<PiiSecretStore> = {
       getSecret: jest.fn().mockReturnValue({ outcome: 'unavailable', reason: 'secret file unreadable' } satisfies PiiSecretLookupResult),
     };
@@ -1469,6 +1575,7 @@ describe('createIngestionHandler - metrics (plan.md §9)', () => {
       kafka,
       logger,
       metrics,
+      alert,
       keyStore: buildKeyStore(),
       secretStore,
       piiRetry: buildPiiRetryConfig({ maxRetries: 2, retryBaseMs: 10 }),
@@ -1485,6 +1592,12 @@ describe('createIngestionHandler - metrics (plan.md §9)', () => {
 
     // Initial attempt + 2 retries, all unavailable.
     expect(metrics.incrementTokenizationFailure).toHaveBeenCalledTimes(3);
+    expect(alert.raiseTokenizationFailureAlert).toHaveBeenCalledTimes(3);
+    expect(alert.raiseTokenizationFailureAlert).toHaveBeenCalledWith(expect.stringContaining('PII tokenization failed'), {
+      correlationId: expect.any(String) as string,
+      eventType: 'QUOTE',
+      serviceOperation: 'ingestion.pii',
+    });
     verifySpy.mockRestore();
   });
 });

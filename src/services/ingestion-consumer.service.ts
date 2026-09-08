@@ -1,10 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
-import type { CircuitBreaker, FailureTransition } from './circuit-breaker.service';
+import type { CircuitBreaker } from './circuit-breaker.service';
 import { buildEnvelopeFromKafkaValue, type EnvelopePipelineOutcome } from './envelope-pipeline.service';
+import {
+  describePpaFailure,
+  logPpaPermanentRejection,
+  logResolvedOutcome,
+  logTripIfJust,
+  type LogDeps,
+} from './ingestion-outcome-logging.service';
 import type { PpaCircuitBreaker } from './ppa-circuit-breaker.service';
 import { computeBackoffMs } from './retry-backoff.service';
+import type { Alert } from '../interfaces/alert.interface';
 import type { Configuration } from '../interfaces/config.interface';
 import type { EventEnvelope } from '../interfaces/event-envelope.interface';
 import type { ConsumedMessage, KafkaConnection, MessageHandler } from '../interfaces/kafka.interface';
@@ -19,6 +27,7 @@ export interface IngestionHandlerDeps {
   readonly kafka: Pick<KafkaConnection, 'advance' | 'pause' | 'resume'>;
   readonly logger: Logger;
   readonly metrics: Metrics;
+  readonly alert: Alert;
   readonly keyStore: PublicKeyStore;
   readonly secretStore: PiiSecretStore;
   readonly piiRetry: Pick<Configuration['pii'], 'maxRetries' | 'retryBaseMs' | 'circuitBreakerThreshold' | 'reprobeIntervalMs'>;
@@ -31,13 +40,7 @@ export interface IngestionHandlerDeps {
 /** A `PpaClient.deliver` call wrapped to also record the delivery-outcome metric (`mla_ppa_delivery_outcomes_total`) - built once per message and threaded everywhere a delivery attempt happens, so the metric is recorded exactly once per real HTTP round trip regardless of which of the three call sites makes it. */
 type Deliver = (envelope: EventEnvelope) => Promise<PpaDeliveryResult>;
 
-/** `logger` + `metrics` bundled - the pair nearly every logging helper below needs, kept to one params object each so none of them breaches `@typescript-eslint/max-params` (4). */
-interface LogDeps {
-  readonly logger: Logger;
-  readonly metrics: Metrics;
-}
-
-/** The four things that identify *which record* and *when* - bundled for the same reason as `LogDeps` above, and because `resolveOutcome` needs all four regardless of which caller reaches it (a fresh record or a PII-recovered one). */
+/** The four things that identify *which record* and *when* - bundled for the same reason `LogDeps` (`ingestion-outcome-logging.service.ts`) is, and because `resolveOutcome` needs all four regardless of which caller reaches it (a fresh record or a PII-recovered one). */
 interface RecordContext {
   readonly message: ConsumedMessage;
   readonly at: string;
@@ -103,16 +106,21 @@ interface RecordContext {
  * work found and fixed - see `resolveOutcome`'s own comment for the full
  * account of what the previous code did instead.
  *
- * **No dedicated alert channel exists yet** (Phase 6, plan.md §9) - a
- * missing/invalid signature, or a PII secret failure, logs at `error` with
- * a marker, which is the honest interim equivalent of "security log, alert
- * raised" / "alert raised" until a real alert channel exists; this is not
- * claimed as a wired alert.
+ * **Alert paths are wired** (Phase 6, plan.md §9's fourth checklist item) -
+ * a missing/invalid signature, a PPA 4xx, a retry-exhaustion park, a breaker
+ * trip and a tokenization failure each also call the `Alert` port
+ * (`alert.interface.ts`), alongside the `error`/`warn` log line each of
+ * those conditions already produced before this item. The `error`-level log
+ * line itself is not the alert - `engineering-rules.md` §9's own rule, "a
+ * log line is not an alert and an alert is not a log line" - it is what an
+ * operator reads once the alert has already told them where to look. See
+ * `clients/alert.client.ts` for what raising an alert actually does with
+ * each call, and why the sink stays configurable pending R-37.
  */
 export const createIngestionHandler =
   (deps: IngestionHandlerDeps): MessageHandler =>
   async (message: ConsumedMessage): Promise<void> => {
-    const { kafka, logger, metrics, keyStore, secretStore, piiRetry, breaker, ppaClient, ppaRetry, ppaBreaker } = deps;
+    const { kafka, logger, metrics, alert, keyStore, secretStore, piiRetry, breaker, ppaClient, ppaRetry, ppaBreaker } = deps;
     // Hoisted above the `try` (not `const` inside it) so the `catch` below
     // can still attach it to the one log line an unhandled exception
     // produces (Phase 6, `plan.md` §9: "every line carries `correlationId`").
@@ -128,6 +136,7 @@ export const createIngestionHandler =
       // nothing to observe against this budget.
       const receivedAt = Date.now();
       const timestamp = new Date().toISOString();
+      const at = `partition ${String(message.partition)} offset ${message.offset}`;
       // The `!` is needed only here, inside a closure: TypeScript does not
       // carry a `let` variable's narrowing into a nested function body,
       // since `attempt` can be invoked again later (by `runRetryBurst`,
@@ -138,12 +147,20 @@ export const createIngestionHandler =
       const attempt = (): EnvelopePipelineOutcome =>
         buildEnvelopeFromKafkaValue(message.value, { keyStore, secretStore, correlationId: correlationId!, timestamp });
       // Every `attempt()` that still comes back `pii-secret-unavailable`
-      // counts as one tokenization failure (`mla_tokenization_failures_total`)
-      // - the initial call, every burst retry, and every reprobe alike, since
-      // each is a genuine attempt that hit the same unavailable secret.
+      // counts as one tokenization failure (`mla_tokenization_failures_total`,
+      // `alert.raiseTokenizationFailureAlert`) - the initial call, every
+      // burst retry, and every reprobe alike, since each is a genuine
+      // attempt that hit the same unavailable secret.
       const attemptAndRecord = (): EnvelopePipelineOutcome => {
         const outcome = attempt();
-        if (isPiiUnavailable(outcome)) metrics.incrementTokenizationFailure();
+        if (isPiiUnavailable(outcome)) {
+          metrics.incrementTokenizationFailure();
+          alert.raiseTokenizationFailureAlert(`PII tokenization failed at ${at}`, {
+            correlationId: correlationId!,
+            eventType: outcome.eventType,
+            serviceOperation: 'ingestion.pii',
+          });
+        }
         return outcome;
       };
       const deliver: Deliver = async (envelope) => {
@@ -151,7 +168,6 @@ export const createIngestionHandler =
         metrics.incrementDeliveryOutcome(result.outcome);
         return result;
       };
-      const at = `partition ${String(message.partition)} offset ${message.offset}`;
 
       let outcome = attemptAndRecord();
 
@@ -175,6 +191,7 @@ export const createIngestionHandler =
             kafka,
             logger,
             metrics,
+            alert,
             config: piiRetry,
             breaker,
             deliver,
@@ -185,7 +202,11 @@ export const createIngestionHandler =
         }
       }
 
-      await resolveOutcome(outcome, { message, at, correlationId, receivedAt }, { kafka, logger, metrics, deliver, ppaRetry, ppaBreaker });
+      await resolveOutcome(
+        outcome,
+        { message, at, correlationId, receivedAt },
+        { kafka, logger, metrics, alert, deliver, ppaRetry, ppaBreaker },
+      );
     } catch (err) {
       // The port's own contract (`kafka.interface.ts`): onMessage must
       // never let an exception escape. An advance failure here is a broker
@@ -250,7 +271,7 @@ const resolveOutcome = async (
   },
 ): Promise<boolean> => {
   const { message, at, correlationId, receivedAt } = context;
-  const { kafka, logger, metrics, deliver, ppaRetry, ppaBreaker } = deps;
+  const { kafka, logger, metrics, alert, deliver, ppaRetry, ppaBreaker } = deps;
 
   if (outcome.outcome === 'forwarded') {
     // N1 / `plan.md` §8: "commit only on PPA HTTP 200." `success` falls
@@ -263,7 +284,7 @@ const resolveOutcome = async (
     }
 
     if (delivery.outcome === 'client-error') {
-      logPpaPermanentRejection(delivery, outcome.envelope, at, { logger, metrics });
+      logPpaPermanentRejection(delivery, outcome.envelope, at, { logger, metrics, alert });
       await kafka.advance(message.partition, message.offset);
       return true;
     }
@@ -286,6 +307,7 @@ const resolveOutcome = async (
         kafka,
         logger,
         metrics,
+        alert,
         deliver,
         reprobeIntervalMs: ppaRetry.reprobeIntervalMs,
         breaker: ppaBreaker,
@@ -296,7 +318,7 @@ const resolveOutcome = async (
     metrics.observeAckLatencyMs(Date.now() - receivedAt);
   }
 
-  logResolvedOutcome(outcome, message, correlationId, { logger, metrics });
+  logResolvedOutcome(outcome, message, correlationId, { logger, metrics, alert });
   await kafka.advance(message.partition, message.offset);
   return true;
 };
@@ -381,7 +403,7 @@ const runRetryBurst = async (
  * name. A reasoned default built against, not a guess buried in behaviour -
  * worth raising back to CCH/COMESA if a future FSD revision says otherwise.
  */
-type PpaTransientResult = Exclude<PpaDeliveryResult, { outcome: 'success' } | { outcome: 'client-error' }>;
+export type PpaTransientResult = Exclude<PpaDeliveryResult, { outcome: 'success' } | { outcome: 'client-error' }>;
 /** The complement of `PpaTransientResult` - a delivery that is resolved, one way or the other, and has nothing left to retry. */
 type PpaResolvedResult = Exclude<PpaDeliveryResult, PpaTransientResult>;
 
@@ -427,24 +449,6 @@ const runPpaRetryBurst = async (
   return delivery;
 };
 
-/**
- * Logs the breaker's escalation from an informational "this one event is
- * parked" state to a systemic "consumption is halting" one - exactly once,
- * on the transition, never repeated on every subsequent failed reprobe
- * (`engineering-rules.md` §6.2: "distinguish parked from dead" - MLA has no
- * DLQ, so the equivalent escalation here is alert severity, not a different
- * queue). The message itself is the caller's own - shared by the PII
- * secret's process-wide breaker and PPA's per-partition one below, which
- * word the same escalation differently (one names no partition since it
- * affects all of them equally; the other names the specific partition that
- * tripped).
- */
-const logTripIfJust = (transition: FailureTransition, message: string, logger: Logger, context: LogContext): void => {
-  if (transition.justTripped) {
-    logger.error(message, undefined, context);
-  }
-};
-
 interface ParkParams {
   readonly attempt: () => EnvelopePipelineOutcome;
   readonly message: ConsumedMessage;
@@ -458,6 +462,7 @@ interface ParkParams {
   readonly kafka: Pick<KafkaConnection, 'advance' | 'pause' | 'resume'>;
   readonly logger: Logger;
   readonly metrics: Metrics;
+  readonly alert: Alert;
   readonly config: Pick<Configuration['pii'], 'circuitBreakerThreshold' | 'reprobeIntervalMs'>;
   readonly breaker: CircuitBreaker;
   /** The three PPA-delivery dependencies a recovered outcome now needs - see this function's own comment on why a recovered outcome must still be handed to `resolveOutcome`, not advanced directly. */
@@ -520,6 +525,7 @@ const parkAndReprobe = (params: ParkParams): void => {
     kafka,
     logger,
     metrics,
+    alert,
     config,
     breaker,
     deliver,
@@ -527,18 +533,17 @@ const parkAndReprobe = (params: ParkParams): void => {
     ppaBreaker,
   } = params;
   const context: LogContext = { correlationId, eventType, serviceOperation: 'ingestion.pii' };
+  const logDeps: LogDeps = { logger, metrics, alert };
 
   const burstTransition = breaker.recordFailure();
   metrics.setPiiBreakerState(burstTransition.tripped);
-  logger.error(
-    `PII secret store still unavailable after retrying at ${at} - parking event, pausing partition ${String(message.partition)} until it recovers`,
-    undefined,
-    context,
-  );
+  const parkedMessage = `PII secret store still unavailable after retrying at ${at} - parking event, pausing partition ${String(message.partition)} until it recovers`;
+  logger.error(parkedMessage, undefined, context);
+  alert.raiseRetryExhaustionAlert(parkedMessage, context);
   logTripIfJust(
     burstTransition,
     `Circuit breaker tripped: ${String(burstTransition.consecutiveFailures)} consecutive PII secret failures - consumption paused on the affected partition(s) pending recovery`,
-    logger,
+    logDeps,
     context,
   );
   kafka.pause(message.partition);
@@ -570,7 +575,7 @@ const parkAndReprobe = (params: ParkParams): void => {
         const settled = await resolveOutcome(
           outcome,
           { message, at, correlationId, receivedAt },
-          { kafka, logger, metrics, deliver, ppaRetry, ppaBreaker },
+          { kafka, logger, metrics, alert, deliver, ppaRetry, ppaBreaker },
         );
         if (settled) {
           kafka.resume(message.partition);
@@ -583,7 +588,7 @@ const parkAndReprobe = (params: ParkParams): void => {
       logTripIfJust(
         failureTransition,
         `Circuit breaker tripped: ${String(failureTransition.consecutiveFailures)} consecutive PII secret failures - consumption paused on the affected partition(s) pending recovery`,
-        logger,
+        logDeps,
         context,
       );
     } catch (err) {
@@ -599,179 +604,6 @@ const parkAndReprobe = (params: ParkParams): void => {
   }, config.reprobeIntervalMs);
 };
 
-/**
- * Phase 2's own five reasons (`ingestion.service.ts`) - unchanged from
- * before this story. `outcome.detail` is interpolated directly below, with
- * no `?? 'fallback'`: `EnvelopePipelineOutcome`'s `detail` field is optional
- * at the *type* level (shared across every skip reason), but `'unreadable'`
- * specifically always supplies one - both of `processRecord`'s own
- * construction sites (`ingestion.service.ts`) set `detail` unconditionally.
- * A fallback for a case that cannot occur is dead code
- * (engineering-rules.md §5) - the same finding this story's own
- * `pii-secret.client.ts` and `tokenization.service.ts` already act on.
- *
- * **No `eventType` anywhere in this function, deliberately** - every reason
- * handled here fires *before* Phase 2's own classification ever resolves
- * one (`ingestion.service.ts`'s own `processRecord`: `unreadable` fails at
- * parsing, `fx-quote-rejected`/`egress` are decided before classification
- * runs at all, and `unclassifiable`/`party-lookup` *are* classification's own
- * outcome, not a case where it succeeded). Passing a fabricated value would
- * misrepresent exactly the gap `envelope-pipeline.service.ts`'s own comment
- * on `EnvelopePipelineOutcome` names for the reasons that *do* have one.
- *
- * **Every reason increments `mla_skipped_total{reason}`**, unconditionally,
- * regardless of log level - `engineering-rules.md` §9: "a metric for every
- * decision the code makes silently," including the debug-level structural
- * skips (`egress`/`party-lookup`) that are never logged above debug.
- */
-const logIngestionSkip = (outcome: SkippedOutcome, at: string, correlationId: string, deps: LogDeps): void => {
-  const { logger, metrics } = deps;
-  metrics.incrementSkip(outcome.reason);
-  const base: LogContext = { correlationId, serviceOperation: 'ingestion.classification' };
-  switch (outcome.reason) {
-    case 'unreadable':
-      // "log, alert" (plan.md §5) - see the module comment on why this is error-level, not a wired alert.
-      logger.error(`Unreadable record at ${at}: ${outcome.detail}`, undefined, base);
-      return;
-    case 'fx-quote-rejected':
-      // Must not read identically to the debug-level structural skips below (plan.md §5).
-      logger.warn(`FX-quote rejected before the primary quote stage at ${at} - no message forwarded`, base);
-      return;
-    case 'unclassifiable':
-      // D2's own assumption is zero exceptions in every capture available - a real hit here is worth an operator's attention.
-      logger.warn(`Unclassifiable record at ${at}`, base);
-      return;
-    default:
-      // 'egress' | 'party-lookup' - expected, not an error
-      // (engineering-rules.md §6.1's "structural skip"): never logged above debug.
-      logger.debug(`Skipped (${outcome.reason}) at ${at}`, base);
-  }
-};
-
-/**
- * Phase 3/4's own four remaining reasons (`envelope-pipeline.service.ts`) -
- * `pii-secret-unavailable` is deliberately **not** one of the explicit cases
- * here any more. `createIngestionHandler`'s retry/park/breaker path above
- * always intercepts that reason before any outcome reaches this dispatcher
- * (a success ends the retry burst before this is called at all; exhaustion
- * goes to `parkAndReprobe`, which returns without ever calling this
- * function) - it is structurally unreachable through this file's own call
- * graph, not merely rare, so keeping an explicit case for it would be dead
- * code no test can honestly exercise (engineering-rules.md §5, the same
- * finding already applied to `pii-secret.client.ts`'s and
- * `tokenization.service.ts`'s own fallback ternaries). `EnvelopeSkipReason`
- * still includes it as a *type* - `tokenizeBody`'s pure outcome contract is
- * unchanged - only this consumer-layer dispatch stopped being one of its
- * callers.
- *
- * As before, `detail` is interpolated with no `?? 'fallback'`: every
- * construction site in `envelope-pipeline.service.ts` for the four reasons
- * handled below supplies a required `string`, never `undefined`.
- *
- * **`eventType` *is* known for every reason handled here**, unlike
- * `logIngestionSkip` above - Phase 2's classification already succeeded by
- * the time any of these five fire (`envelope-pipeline.service.ts`'s own
- * comment on `EnvelopePipelineOutcome`); `outcome.eventType` is threaded
- * straight through rather than re-derived.
- *
- * **Every reason increments `mla_rejected_total{reason}`** - all five are
- * permanent, offset-advancing rejections, distinct from `logIngestionSkip`'s
- * structural skips above.
- */
-const logEnvelopeSkip = (outcome: SkippedOutcome, at: string, correlationId: string, deps: LogDeps): void => {
-  const { logger, metrics } = deps;
-  metrics.incrementRejection(outcome.reason);
-  const base: LogContext = { correlationId, eventType: outcome.eventType, serviceOperation: 'ingestion.envelope' };
-  switch (outcome.reason) {
-    case 'missing-signature':
-      // US-MLA-05 AC: "logged as a security event, alert raised" - `SECURITY`
-      // marks the log line so it is greppable/routable distinctly from an
-      // ordinary error, pending Phase 6's real alert channel (plan.md §9).
-      logger.error(`SECURITY: missing FSPIOP-Signature at ${at}`, undefined, { ...base, serviceOperation: 'ingestion.jws' });
-      return;
-    case 'invalid-signature':
-      // Same permanent-failure, security-alert shape as a missing header
-      // (US-MLA-05 AC) - key mismatch and tampered body are not
-      // distinguished from each other in the alert, only from a
-      // key-source outage (below), which is the one distinction this
-      // story requires.
-      logger.error(`SECURITY: invalid FSPIOP-Signature at ${at}: ${outcome.detail}`, undefined, {
-        ...base,
-        serviceOperation: 'ingestion.jws',
-      });
-      return;
-    case 'key-source-unavailable':
-      // Deliberately NOT logged as a security event: this is an
-      // infrastructure fault, not evidence of a forged or tampered event.
-      // Conflating the two is exactly the failure mode US-MLA-05 names -
-      // an outage silently manifesting as "every event has an invalid
-      // signature."
-      logger.error(`Public-key store unavailable at ${at}: ${outcome.detail}`, undefined, { ...base, serviceOperation: 'ingestion.jws' });
-      return;
-    case 'incomplete-envelope':
-      logger.error(`Incomplete envelope at ${at}: ${outcome.detail}`, undefined, base);
-      return;
-    default:
-      // 'invalid-envelope-schema' - not expected to ever fire; see
-      // envelope-pipeline.service.ts's own comment on why this check is
-      // defensive, not load-bearing.
-      logger.error(`Envelope failed schema validation at ${at}: ${outcome.detail}`, undefined, base);
-  }
-};
-
-/**
- * US-MLA-07's own AC for a PPA 4xx: "log the full envelope as an error,
- * raise an operations alert, and advance the offset (permanent failure -
- * retrying will not fix a malformed envelope)." **The full envelope** - not
- * just its `id`/`eventType` the way every other log line in this file
- * identifies a record - is what "the full envelope" requires: an operator
- * investigating a rejected envelope needs the actual rejected body in hand,
- * not just enough to look it up elsewhere. Reached both when the very first
- * delivery attempt is a 4xx and when `runPpaRetryBurst`'s own loop exits
- * early because a retry turned permanent (its own comment) - either way,
- * this is the one place a `client-error` result is logged, and the one
- * place `mla_rejected_total{reason="client-error"}` is incremented.
- */
-const logPpaPermanentRejection = (
-  delivery: Extract<PpaDeliveryResult, { outcome: 'client-error' }>,
-  envelope: EventEnvelope,
-  at: string,
-  deps: LogDeps,
-): void => {
-  const { logger, metrics } = deps;
-  metrics.incrementRejection('client-error');
-  logger.error(
-    `PPA rejected the envelope at ${at} with HTTP ${String(delivery.status)} - permanent, advancing. Envelope: ${JSON.stringify(envelope)}`,
-    undefined,
-    { correlationId: envelope.correlationId, eventType: envelope.eventType, serviceOperation: 'ingestion.ppa-delivery' },
-  );
-};
-
-/**
- * Describes a still-transient PPA delivery failure's own reason, preserving
- * it rather than flattening to one generic message (engineering-rules.md
- * §6.2) - a TLS-handshake failure names the handshake specifically (R-22:
- * never folded into a generic 5xx message, even though both drive the same
- * retry/park path via `isPpaTransient`), a timeout names the configured
- * budget it breached, a 5xx names the status. Deliberately typed over
- * `PpaTransientResult`, not the full `PpaDeliveryResult` union - `success`
- * and `client-error` each have their own, differently-shaped log line
- * elsewhere in this file, so a case for either here would be dead code no
- * test could honestly reach (engineering-rules.md §5).
- */
-const describePpaFailure = (delivery: PpaTransientResult): string => {
-  switch (delivery.outcome) {
-    case 'server-error':
-      return `PPA returned HTTP ${String(delivery.status)}`;
-    case 'timeout':
-      return `PPA did not respond within ${String(delivery.timeoutMs)}ms`;
-    case 'tls-handshake-failure':
-      return `PPA TLS handshake failed: ${delivery.reason}`;
-    case 'network-error':
-      return `PPA unreachable: ${delivery.reason}`;
-  }
-};
-
 interface PpaParkParams {
   readonly envelope: EventEnvelope;
   /** The retry burst's own final, still-transient result - describing *why* this event is being parked is `parkAndReprobePpa`'s own first log line, not something it has to re-derive. */
@@ -783,6 +615,7 @@ interface PpaParkParams {
   readonly kafka: Pick<KafkaConnection, 'advance' | 'pause' | 'resume'>;
   readonly logger: Logger;
   readonly metrics: Metrics;
+  readonly alert: Alert;
   readonly deliver: Deliver;
   readonly reprobeIntervalMs: number;
   readonly breaker: PpaCircuitBreaker;
@@ -818,7 +651,7 @@ interface PpaParkParams {
  *   the full reasoning for both scopes).
  */
 const parkAndReprobePpa = (params: PpaParkParams): void => {
-  const { envelope, delivery, message, at, receivedAt, kafka, logger, metrics, deliver, reprobeIntervalMs, breaker } = params;
+  const { envelope, delivery, message, at, receivedAt, kafka, logger, metrics, alert, deliver, reprobeIntervalMs, breaker } = params;
   const { partition } = message;
   // The envelope already carries both fields - nothing to thread through
   // separately the way the PII secret's own `parkAndReprobe` needs
@@ -829,18 +662,17 @@ const parkAndReprobePpa = (params: PpaParkParams): void => {
     eventType: envelope.eventType,
     serviceOperation: 'ingestion.ppa-delivery',
   };
+  const logDeps: LogDeps = { logger, metrics, alert };
 
   const burstTransition = breaker.recordFailure(partition);
   metrics.setPpaBreakerState(partition, burstTransition.tripped);
-  logger.error(
-    `${describePpaFailure(delivery)} at ${at} after retrying - parking event, pausing partition ${String(partition)} until it recovers`,
-    undefined,
-    context,
-  );
+  const parkedMessage = `${describePpaFailure(delivery)} at ${at} after retrying - parking event, pausing partition ${String(partition)} until it recovers`;
+  logger.error(parkedMessage, undefined, context);
+  alert.raiseRetryExhaustionAlert(parkedMessage, context);
   logTripIfJust(
     burstTransition,
     `Circuit breaker tripped for partition ${String(partition)}: ${String(burstTransition.consecutiveFailures)} consecutive PPA delivery failures - consumption paused on this partition pending recovery`,
-    logger,
+    logDeps,
     context,
   );
   kafka.pause(partition);
@@ -871,7 +703,7 @@ const parkAndReprobePpa = (params: PpaParkParams): void => {
       metrics.incrementForwarded(envelope.eventType);
       logger.log(`Forwarded ${envelope.eventType} (id=${envelope.id}) at ${at}`, context);
     } else {
-      logPpaPermanentRejection(result, envelope, at, { logger, metrics });
+      logPpaPermanentRejection(result, envelope, at, { logger, metrics, alert });
     }
     kafka.resume(partition);
   };
@@ -890,7 +722,7 @@ const parkAndReprobePpa = (params: PpaParkParams): void => {
       logTripIfJust(
         failureTransition,
         `Circuit breaker tripped for partition ${String(partition)}: ${String(failureTransition.consecutiveFailures)} consecutive PPA delivery failures - consumption paused on this partition pending recovery`,
-        logger,
+        logDeps,
         context,
       );
     } catch (err) {
@@ -904,28 +736,4 @@ const parkAndReprobePpa = (params: PpaParkParams): void => {
   setTimeout(() => {
     reprobe();
   }, reprobeIntervalMs);
-};
-
-const PHASE_2_SKIP_REASONS: ReadonlySet<string> = new Set(['unreadable', 'fx-quote-rejected', 'unclassifiable', 'egress', 'party-lookup']);
-
-/** Logs an already-resolved outcome and records its metric. Split out from the old `logOutcome` so `createIngestionHandler`/`resolveOutcome` can interleave the retry/park logic between computing an outcome and logging it. */
-const logResolvedOutcome = (outcome: EnvelopePipelineOutcome, message: ConsumedMessage, correlationId: string, deps: LogDeps): void => {
-  const { logger, metrics } = deps;
-  const at = `partition ${String(message.partition)} offset ${message.offset}`;
-
-  if (outcome.outcome === 'forwarded') {
-    metrics.incrementForwarded(outcome.envelope.eventType);
-    logger.log(`Forwarded ${outcome.envelope.eventType} (id=${outcome.envelope.id}) at ${at}`, {
-      correlationId: outcome.envelope.correlationId,
-      eventType: outcome.envelope.eventType,
-      serviceOperation: 'ingestion.ppa-delivery',
-    });
-    return;
-  }
-
-  if (PHASE_2_SKIP_REASONS.has(outcome.reason)) {
-    logIngestionSkip(outcome, at, correlationId, deps);
-    return;
-  }
-  logEnvelopeSkip(outcome, at, correlationId, deps);
 };

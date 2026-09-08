@@ -132,6 +132,17 @@ describe('PromClientMetrics', () => {
     expect(snapshot).toMatch(/mla_ack_latency_ms_sum\{[^}]*\}\s+150/);
   });
 
+  it('increments mla_alerts_total by type and severity - Phase 6 checklist item 4 (plan.md §9)', async () => {
+    const metrics = new PromClientMetrics(FUNCTION_NAME);
+
+    metrics.incrementAlert('signature', 'failure');
+    metrics.incrementAlert('retry-exhaustion', 'informational');
+
+    const snapshot = await metrics.render();
+    expect(snapshot).toMatch(/mla_alerts_total\{[^}]*type="signature"[^}]*severity="failure"[^}]*\}\s+1/);
+    expect(snapshot).toMatch(/mla_alerts_total\{[^}]*type="retry-exhaustion"[^}]*severity="informational"[^}]*\}\s+1/);
+  });
+
   it('increments mla_forwarded_total by eventType', async () => {
     const metrics = new PromClientMetrics(FUNCTION_NAME);
 

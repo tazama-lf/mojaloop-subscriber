@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import * as util from 'node:util';
 import type { FastifyInstance } from 'fastify';
+import { WebhookAlertClient } from './clients/alert.client';
 import { createHttpServer } from './clients/fastify.client';
 import { KafkaClient } from './clients/kafka.client';
 import { LoggerService } from './clients/logger.client';
@@ -8,6 +9,7 @@ import { PromClientMetrics } from './clients/metrics.client';
 import { FilePiiSecretClient } from './clients/pii-secret.client';
 import { HttpsPpaClient } from './clients/ppa.client';
 import { FilePublicKeyStoreClient } from './clients/public-key-store.client';
+import type { Alert } from './interfaces/alert.interface';
 import type { Configuration } from './interfaces/config.interface';
 import type { KafkaConnection } from './interfaces/kafka.interface';
 import type { Logger } from './interfaces/logger.interface';
@@ -40,6 +42,7 @@ interface Service {
   config: Configuration;
   logger: Logger;
   metrics: Metrics;
+  alert: Alert;
   server: FastifyInstance;
   kafka?: KafkaConnection;
   keyStore: FilePublicKeyStoreClient;
@@ -57,6 +60,12 @@ const build = (): Service => {
   // `KafkaClient` (per-partition lag/pause gauges), the HTTP server (the
   // `/metrics` scrape route), and `createIngestionHandler` (everything else).
   const metrics = new PromClientMetrics(config.functionName);
+  // Phase 6's fourth checklist item (`plan.md` §9): built once here, same
+  // composition-root discipline as every other client above. The metrics
+  // sink is always active (`metrics` above); the webhook sink activates only
+  // if `config.alert.webhookUrl` is set (`clients/alert.client.ts`'s own
+  // comment) - R-37 (alerting destination/routing) is still open with CCH.
+  const alert = new WebhookAlertClient(config.alert, metrics, logger);
   const kafka = config.kafka.enabled ? new KafkaClient(config.kafka, logger, metrics) : undefined;
   // US-MLA-05: built once here, at the composition root, and injected -
   // never a module-level singleton (engineering-rules.md §2.1). Loads
@@ -95,6 +104,7 @@ const build = (): Service => {
     config,
     logger,
     metrics,
+    alert,
     server: createHttpServer(health, metrics),
     kafka,
     keyStore,
@@ -133,6 +143,7 @@ const connectKafka = async (service: Service): Promise<void> => {
         kafka: service.kafka,
         logger: service.logger,
         metrics: service.metrics,
+        alert: service.alert,
         keyStore: service.keyStore,
         secretStore: service.secretStore,
         piiRetry: service.config.pii,

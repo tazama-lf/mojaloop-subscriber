@@ -33,6 +33,7 @@ export class PromClientMetrics implements Metrics {
   private readonly partitionPaused: Gauge<'partition'>;
   private readonly consumerLag: Gauge<'partition'>;
   private readonly ackLatencyMs: Histogram;
+  private readonly alerts: Counter<'type' | 'severity'>;
 
   constructor(functionName: string) {
     this.registry = new Registry();
@@ -101,6 +102,12 @@ export class PromClientMetrics implements Metrics {
       buckets: ACK_LATENCY_BUCKETS_MS,
       registers: [this.registry],
     });
+    this.alerts = new Counter({
+      name: `${METRIC_PREFIX}alerts_total`,
+      help: 'Phase 6 alert paths raised (Alert port, alert.interface.ts), by type and severity - the metrics-based sink a Prometheus/Alertmanager stack rules against directly (R-37, alert routing itself, is still open with CCH).',
+      labelNames: ['type', 'severity'],
+      registers: [this.registry],
+    });
   }
 
   incrementSkip(reason: string): void {
@@ -141,6 +148,10 @@ export class PromClientMetrics implements Metrics {
 
   observeAckLatencyMs(ms: number): void {
     this.ackLatencyMs.observe(ms);
+  }
+
+  incrementAlert(type: string, severity: string): void {
+    this.alerts.inc({ type, severity });
   }
 
   async render(): Promise<string> {

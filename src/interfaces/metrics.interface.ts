@@ -53,6 +53,8 @@ export interface Metrics {
   setConsumerLag: (partition: number, lag: number) => void;
   /** Milliseconds from Kafka consume to PPA HTTP 200 (US-PERF-01) - observed only on a `success` delivery outcome, the AC's own literal definition; a record that never reaches PPA has nothing to observe here. */
   observeAckLatencyMs: (ms: number) => void;
+  /** Phase 6's fourth checklist item (`plan.md` §9): one occurrence per `Alert` port call (`alert.interface.ts`), by `type` (`signature`/`rejection`/`retry-exhaustion`/`breaker-trip`/`tokenization-failure`) and `severity` (`informational`/`failure`) - the metrics-based alert path a Prometheus/Alertmanager stack rules against directly, independent of whether a webhook sink is also configured (`clients/alert.client.ts`). Typed as plain strings, not `AlertSeverity`, deliberately - `Metrics` stays uncoupled from `Alert`'s own type, the same "one level of abstraction" discipline `incrementSkip`/`incrementRejection` already apply to their own string reasons. */
+  incrementAlert: (type: string, severity: string) => void;
   /** The current snapshot, rendered in Prometheus text exposition format - what the `/metrics` HTTP route serves verbatim. */
   render: () => Promise<string>;
 }
