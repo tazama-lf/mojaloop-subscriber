@@ -10,6 +10,7 @@ import type { EventEnvelope } from '../interfaces/event-envelope.interface';
 import type { ConsumedMessage, KafkaConnection, MessageHandler } from '../interfaces/kafka.interface';
 import type { PublicKeyStore } from '../interfaces/jws.interface';
 import type { Logger, LogContext } from '../interfaces/logger.interface';
+import type { Metrics } from '../interfaces/metrics.interface';
 import type { PiiSecretStore } from '../interfaces/pii.interface';
 import type { PpaClient, PpaDeliveryResult } from '../interfaces/ppa.interface';
 
@@ -17,6 +18,7 @@ import type { PpaClient, PpaDeliveryResult } from '../interfaces/ppa.interface';
 export interface IngestionHandlerDeps {
   readonly kafka: Pick<KafkaConnection, 'advance' | 'pause' | 'resume'>;
   readonly logger: Logger;
+  readonly metrics: Metrics;
   readonly keyStore: PublicKeyStore;
   readonly secretStore: PiiSecretStore;
   readonly piiRetry: Pick<Configuration['pii'], 'maxRetries' | 'retryBaseMs' | 'circuitBreakerThreshold' | 'reprobeIntervalMs'>;
@@ -26,23 +28,44 @@ export interface IngestionHandlerDeps {
   readonly ppaBreaker: PpaCircuitBreaker;
 }
 
+/** A `PpaClient.deliver` call wrapped to also record the delivery-outcome metric (`mla_ppa_delivery_outcomes_total`) - built once per message and threaded everywhere a delivery attempt happens, so the metric is recorded exactly once per real HTTP round trip regardless of which of the three call sites makes it. */
+type Deliver = (envelope: EventEnvelope) => Promise<PpaDeliveryResult>;
+
+/** `logger` + `metrics` bundled - the pair nearly every logging helper below needs, kept to one params object each so none of them breaches `@typescript-eslint/max-params` (4). */
+interface LogDeps {
+  readonly logger: Logger;
+  readonly metrics: Metrics;
+}
+
+/** The four things that identify *which record* and *when* - bundled for the same reason as `LogDeps` above, and because `resolveOutcome` needs all four regardless of which caller reaches it (a fresh record or a PII-recovered one). */
+interface RecordContext {
+  readonly message: ConsumedMessage;
+  readonly at: string;
+  readonly correlationId: string;
+  readonly receivedAt: number;
+}
+
 /**
  * Wires Phase 3's per-record decision (`buildEnvelopeFromKafkaValue`,
  * `envelope-pipeline.service.ts`, itself built on Phase 2's
  * `processRecord`) to the I/O effects this layer owns: generating the two
  * values a pure builder cannot (`correlationId`, `timestamp`), logging the
- * outcome, and advancing the Kafka offset. "Orchestration where it must be"
- * - the other half of `services/`'s job alongside pure functions
- * (engineering-rules.md §2.1). `correlationId` is a fresh UUID per event,
- * **never** `message.key` - Mojoloop's `traceId` is not transaction-scoped
- * (core-knowledge.md §2.6) and V10 (`plan.md` §12) settles UUID over ULID.
+ * outcome, recording metrics, and advancing the Kafka offset. "Orchestration
+ * where it must be" - the other half of `services/`'s job alongside pure
+ * functions (engineering-rules.md §2.1). `correlationId` is a fresh UUID per
+ * event, **never** `message.key` - Mojoloop's `traceId` is not
+ * transaction-scoped (core-knowledge.md §2.6) and V10 (`plan.md` §12)
+ * settles UUID over ULID.
  *
  * **The offset is advanced unconditionally here for every outcome except
  * two, and both of those two now fully implement N1** ("commit only on PPA
  * HTTP 200", engineering-rules.md §1) rather than the interim uniform-pause
  * placeholder earlier sessions of this phase built. A `forwarded` outcome's
- * `ppaClient.deliver` result is classified into exactly three behaviours,
- * matching `core-knowledge.md` §3.5's own table:
+ * delivery is classified into exactly three behaviours, matching
+ * `core-knowledge.md` §3.5's own table - **`resolveOutcome` below is the one
+ * place this classification happens**, shared by both a fresh record and a
+ * PII-parked one recovering on reprobe (see its own comment for why that
+ * sharing is load-bearing, not just DRY):
  *
  * - **`success`** - advances, same as before.
  * - **`client-error` (4xx) - permanent.** Retried never (`isPpaTransient`
@@ -71,10 +94,14 @@ export interface IngestionHandlerDeps {
  * ahead of `forwarded` ever being reached - COMESA's fail-mode answer
  * (`plan.md` §7.1 #1, gate item #1 in `continue - before phase 5.md` §2)
  * reclassifies a tokenization failure from permanent (skip once, log,
- * advance) to transient (retry, park, feed a breaker, offset withheld),
- * mirrored here at CCH's explicit request "for consistency" rather than
- * waiting for Phase 5 to exist - and Phase 5's own PPA mechanism above is
- * what that mirroring was building toward.
+ * advance) to transient (retry, park, feed a breaker, offset withheld).
+ * **A record recovering from a PII park still owes PPA a delivery** - the
+ * pipeline's own outcome may resolve to `forwarded` the moment tokenization
+ * succeeds again, and a `forwarded` outcome has never itself meant
+ * "delivered"; `parkAndReprobe`'s own reprobe hands the recovered outcome to
+ * `resolveOutcome` for exactly this reason, a real defect this phase's own
+ * work found and fixed - see `resolveOutcome`'s own comment for the full
+ * account of what the previous code did instead.
  *
  * **No dedicated alert channel exists yet** (Phase 6, plan.md §9) - a
  * missing/invalid signature, or a PII secret failure, logs at `error` with
@@ -85,7 +112,7 @@ export interface IngestionHandlerDeps {
 export const createIngestionHandler =
   (deps: IngestionHandlerDeps): MessageHandler =>
   async (message: ConsumedMessage): Promise<void> => {
-    const { kafka, logger, keyStore, secretStore, piiRetry, breaker, ppaClient, ppaRetry, ppaBreaker } = deps;
+    const { kafka, logger, metrics, keyStore, secretStore, piiRetry, breaker, ppaClient, ppaRetry, ppaBreaker } = deps;
     // Hoisted above the `try` (not `const` inside it) so the `catch` below
     // can still attach it to the one log line an unhandled exception
     // produces (Phase 6, `plan.md` §9: "every line carries `correlationId`").
@@ -95,6 +122,11 @@ export const createIngestionHandler =
     let correlationId: string | undefined;
     try {
       correlationId = randomUUID();
+      // US-PERF-01's own clock start ("Kafka consume -> PPA HTTP 200
+      // received"). Observed in `resolveOutcome` below, only on the branch
+      // that actually confirms a 200 - a record that never reaches PPA has
+      // nothing to observe against this budget.
+      const receivedAt = Date.now();
       const timestamp = new Date().toISOString();
       // The `!` is needed only here, inside a closure: TypeScript does not
       // carry a `let` variable's narrowing into a nested function body,
@@ -105,12 +137,26 @@ export const createIngestionHandler =
       // without one.
       const attempt = (): EnvelopePipelineOutcome =>
         buildEnvelopeFromKafkaValue(message.value, { keyStore, secretStore, correlationId: correlationId!, timestamp });
+      // Every `attempt()` that still comes back `pii-secret-unavailable`
+      // counts as one tokenization failure (`mla_tokenization_failures_total`)
+      // - the initial call, every burst retry, and every reprobe alike, since
+      // each is a genuine attempt that hit the same unavailable secret.
+      const attemptAndRecord = (): EnvelopePipelineOutcome => {
+        const outcome = attempt();
+        if (isPiiUnavailable(outcome)) metrics.incrementTokenizationFailure();
+        return outcome;
+      };
+      const deliver: Deliver = async (envelope) => {
+        const result = await ppaClient.deliver(envelope);
+        metrics.incrementDeliveryOutcome(result.outcome);
+        return result;
+      };
       const at = `partition ${String(message.partition)} offset ${message.offset}`;
 
-      let outcome = attempt();
+      let outcome = attemptAndRecord();
 
       if (isPiiUnavailable(outcome)) {
-        outcome = await runRetryBurst(outcome, attempt, piiRetry, breaker);
+        outcome = await runRetryBurst(outcome, attemptAndRecord, piiRetry, { breaker, metrics });
 
         if (isPiiUnavailable(outcome)) {
           // Exhausted the blocking burst above. Hand off to the detached
@@ -120,63 +166,26 @@ export const createIngestionHandler =
           // which would starve kafkajs's heartbeat on this partition.
           const parked: PiiUnavailableOutcome = outcome;
           parkAndReprobe({
-            attempt,
+            attempt: attemptAndRecord,
             message,
             at,
             correlationId,
             eventType: parked.eventType,
+            receivedAt,
             kafka,
             logger,
+            metrics,
             config: piiRetry,
             breaker,
+            deliver,
+            ppaRetry,
+            ppaBreaker,
           });
           return;
         }
       }
 
-      if (outcome.outcome === 'forwarded') {
-        // N1 / `plan.md` §8: "commit only on PPA HTTP 200." See this
-        // function's own module comment for the full three-way
-        // classification - `success` falls through to the normal advance
-        // below, `client-error` logs and advances immediately, and a
-        // still-transient result after the retry burst parks the event and
-        // hands off to `parkAndReprobePpa`.
-        let delivery = await ppaClient.deliver(outcome.envelope);
-        if (isPpaTransient(delivery)) {
-          delivery = await runPpaRetryBurst(delivery, outcome.envelope, ppaClient, ppaRetry);
-        }
-
-        if (delivery.outcome === 'client-error') {
-          logPpaPermanentRejection(delivery, outcome.envelope, at, logger);
-          await kafka.advance(message.partition, message.offset);
-          return;
-        }
-
-        if (isPpaTransient(delivery)) {
-          // Exhausted the blocking burst above, still transient. Hand off
-          // to the detached reprobe loop and return *without* advancing -
-          // deliberately not awaited here, the same reasoning
-          // `parkAndReprobe`'s own comment gives for the PII secret: an
-          // outage of unknown duration must not block this eachMessage
-          // call, which would starve kafkajs's heartbeat on this partition.
-          parkAndReprobePpa({
-            envelope: outcome.envelope,
-            delivery,
-            message,
-            at,
-            kafka,
-            logger,
-            ppaClient,
-            reprobeIntervalMs: ppaRetry.reprobeIntervalMs,
-            breaker: ppaBreaker,
-          });
-          return;
-        }
-        // delivery.outcome === 'success' - falls through to the normal advance below.
-      }
-
-      logResolvedOutcome(outcome, message, correlationId, logger);
-      await kafka.advance(message.partition, message.offset);
+      await resolveOutcome(outcome, { message, at, correlationId, receivedAt }, { kafka, logger, metrics, deliver, ppaRetry, ppaBreaker });
     } catch (err) {
       // The port's own contract (`kafka.interface.ts`): onMessage must
       // never let an exception escape. An advance failure here is a broker
@@ -193,6 +202,104 @@ export const createIngestionHandler =
       });
     }
   };
+
+/**
+ * The full three-way PPA delivery classification (`core-knowledge.md` §3.5's
+ * own table), factored out so it has exactly one implementation - **this is
+ * the fix for a real defect this phase's own work found**: before this
+ * change, a record recovering from a PII-secret park (`parkAndReprobe`'s own
+ * reprobe, below) advanced the Kafka offset and logged "Forwarded" the
+ * moment tokenization succeeded again, **without ever calling
+ * `ppaClient.deliver`** - `attempt()`/`buildEnvelopeFromKafkaValue` builds an
+ * envelope, it does not deliver one, and only `createIngestionHandler`'s own
+ * body used to run a `forwarded` outcome through PPA at all. A PII outage
+ * that recovered via reprobe therefore silently skipped PPA delivery
+ * entirely: the offset advanced, so Kafka never redelivered the record, and
+ * the "Forwarded" log line was untrue - the exact silent-data-loss failure
+ * mode `engineering-rules.md` §9 and N1 both exist to prevent, undetected
+ * because no test asserted `ppaClient.deliver` was ever called on that
+ * specific path (`ingestion-consumer.service.test.ts`'s own PII-recovery
+ * test only checked the offset advanced and a log line appeared - both true
+ * even with delivery skipped entirely).
+ *
+ * Both callers below - the main handler, for a fresh record, and
+ * `parkAndReprobe`'s reprobe, for one recovering from a PII park - now
+ * resolve a `forwarded` outcome through the exact same delivery/retry/park
+ * classification, so a PII recovery can never again bypass PPA.
+ *
+ * **Returns whether this record was fully settled here** (`true`: advanced
+ * and done - a success, a client-error, or a plain skip) **or handed off
+ * elsewhere** (`false`: parked under `ppaBreaker`, which now owns pause/resume
+ * for this partition going forward). `parkAndReprobe`'s own reprobe uses this
+ * to decide whether *it* should resume the partition it paused for the PII
+ * outage - only on a genuine settlement, never when the record immediately
+ * re-parks under a still-failing PPA, and never when this function's own
+ * `kafka.advance` throws (the exception propagates before either return is
+ * reached, so the partition correctly stays paused for the next reprobe
+ * attempt - the same effect the previous code's own dedicated advance-retry
+ * branch had, reached through the shared try/catch instead of a bespoke one).
+ */
+const resolveOutcome = async (
+  outcome: EnvelopePipelineOutcome,
+  context: RecordContext,
+  deps: LogDeps & {
+    kafka: Pick<KafkaConnection, 'advance' | 'pause' | 'resume'>;
+    deliver: Deliver;
+    ppaRetry: Pick<Configuration['ppa'], 'maxRetries' | 'retryBaseMs' | 'reprobeIntervalMs'>;
+    ppaBreaker: PpaCircuitBreaker;
+  },
+): Promise<boolean> => {
+  const { message, at, correlationId, receivedAt } = context;
+  const { kafka, logger, metrics, deliver, ppaRetry, ppaBreaker } = deps;
+
+  if (outcome.outcome === 'forwarded') {
+    // N1 / `plan.md` §8: "commit only on PPA HTTP 200." `success` falls
+    // through to the normal advance below, `client-error` logs and advances
+    // immediately, and a still-transient result after the retry burst parks
+    // the event and hands off to `parkAndReprobePpa`.
+    let delivery = await deliver(outcome.envelope);
+    if (isPpaTransient(delivery)) {
+      delivery = await runPpaRetryBurst(delivery, outcome.envelope, deliver, ppaRetry);
+    }
+
+    if (delivery.outcome === 'client-error') {
+      logPpaPermanentRejection(delivery, outcome.envelope, at, { logger, metrics });
+      await kafka.advance(message.partition, message.offset);
+      return true;
+    }
+
+    if (isPpaTransient(delivery)) {
+      // Exhausted the blocking burst above, still transient. Hand off
+      // to the detached reprobe loop and return *without* advancing -
+      // deliberately not awaited here, the same reasoning
+      // `parkAndReprobe`'s own comment gives for the PII secret: an
+      // outage of unknown duration must not block this eachMessage
+      // call, which would starve kafkajs's heartbeat on this partition.
+      // `parkAndReprobePpa` takes over pause/resume for this partition
+      // from here - the caller must not resume on top of it.
+      parkAndReprobePpa({
+        envelope: outcome.envelope,
+        delivery,
+        message,
+        at,
+        receivedAt,
+        kafka,
+        logger,
+        metrics,
+        deliver,
+        reprobeIntervalMs: ppaRetry.reprobeIntervalMs,
+        breaker: ppaBreaker,
+      });
+      return false;
+    }
+    // delivery.outcome === 'success'.
+    metrics.observeAckLatencyMs(Date.now() - receivedAt);
+  }
+
+  logResolvedOutcome(outcome, message, correlationId, { logger, metrics });
+  await kafka.advance(message.partition, message.offset);
+  return true;
+};
 
 type SkippedOutcome = Extract<EnvelopePipelineOutcome, { outcome: 'skipped' }>;
 /**
@@ -232,23 +339,26 @@ const isPiiUnavailable = (outcome: EnvelopePipelineOutcome): outcome is PiiUnava
  * exhausted, specifically so an outage of *unknown* duration never blocks
  * `eachMessage` the same way.
  *
- * A success partway through resets the breaker (`recordSuccess`) - this
- * event never reached the point of counting as one of the breaker's
- * consecutive failures, so there is nothing to log here beyond the normal
- * outcome logging the caller already does for a `forwarded` result.
+ * A success partway through resets the breaker (`recordSuccess`), reflected
+ * immediately in `mla_pii_breaker_state` (Phase 6) - this event never
+ * reached the point of counting as one of the breaker's consecutive
+ * failures, so there is nothing to log here beyond the normal outcome
+ * logging the caller already does for a `forwarded` result.
  */
 const runRetryBurst = async (
   initialOutcome: PiiUnavailableOutcome,
   attempt: () => EnvelopePipelineOutcome,
   config: Pick<Configuration['pii'], 'maxRetries' | 'retryBaseMs'>,
-  breaker: CircuitBreaker,
+  deps: { breaker: CircuitBreaker; metrics: Metrics },
 ): Promise<EnvelopePipelineOutcome> => {
+  const { breaker, metrics } = deps;
   let outcome: EnvelopePipelineOutcome = initialOutcome;
   for (let attemptNumber = 1; attemptNumber <= config.maxRetries; attemptNumber += 1) {
     await delay(computeBackoffMs(attemptNumber, { baseMs: config.retryBaseMs }));
     outcome = attempt();
     if (!isPiiUnavailable(outcome)) {
       breaker.recordSuccess();
+      metrics.setPiiBreakerState(false);
       return outcome;
     }
   }
@@ -298,17 +408,21 @@ const isPpaTransient = (delivery: PpaDeliveryResult): delivery is PpaTransientRe
  * immediately rather than spend its remaining attempts retrying a
  * permanent failure, the same reason `runRetryBurst` above checks its own
  * outcome, not just a counter.
+ *
+ * Takes `deliver` (a `Deliver`, already wrapped to record
+ * `mla_ppa_delivery_outcomes_total`), not the raw `PpaClient` - every retry
+ * attempt is a real HTTP round trip and counts, same as the first one.
  */
 const runPpaRetryBurst = async (
   initialDelivery: PpaDeliveryResult,
   envelope: EventEnvelope,
-  ppaClient: PpaClient,
+  deliver: Deliver,
   config: Pick<Configuration['ppa'], 'maxRetries' | 'retryBaseMs'>,
 ): Promise<PpaDeliveryResult> => {
   let delivery = initialDelivery;
   for (let attemptNumber = 1; attemptNumber <= config.maxRetries && isPpaTransient(delivery); attemptNumber += 1) {
     await delay(computeBackoffMs(attemptNumber, { baseMs: config.retryBaseMs }));
-    delivery = await ppaClient.deliver(envelope);
+    delivery = await deliver(envelope);
   }
   return delivery;
 };
@@ -339,10 +453,17 @@ interface ParkParams {
   readonly correlationId: string;
   /** `undefined` when Phase 2's own classification never resolved one before the PII check ran (structurally impossible for the PII-secret path today, since tokenization only runs once classification already succeeded - kept optional rather than required so this type does not overstate what every caller can supply). */
   readonly eventType?: string;
+  /** US-PERF-01's own clock start, carried through so a recovered-and-delivered record's ack latency is still observed even though its own "consume" happened long before this reprobe tick. */
+  readonly receivedAt: number;
   readonly kafka: Pick<KafkaConnection, 'advance' | 'pause' | 'resume'>;
   readonly logger: Logger;
+  readonly metrics: Metrics;
   readonly config: Pick<Configuration['pii'], 'circuitBreakerThreshold' | 'reprobeIntervalMs'>;
   readonly breaker: CircuitBreaker;
+  /** The three PPA-delivery dependencies a recovered outcome now needs - see this function's own comment on why a recovered outcome must still be handed to `resolveOutcome`, not advanced directly. */
+  readonly deliver: Deliver;
+  readonly ppaRetry: Pick<Configuration['ppa'], 'maxRetries' | 'retryBaseMs' | 'reprobeIntervalMs'>;
+  readonly ppaBreaker: PpaCircuitBreaker;
 }
 
 /**
@@ -369,6 +490,19 @@ interface ParkParams {
  * calling `kafka.advance` itself once tokenization succeeds - nothing
  * upstream does that for the parked case.
  *
+ * **A recovered outcome is handed to `resolveOutcome`, never advanced
+ * directly** - `resolveOutcome`'s own comment has the full account of the
+ * defect this fixes: a recovered `forwarded` outcome still owes PPA a
+ * delivery, and only `resolveOutcome` runs that classification. The PII
+ * breaker is reset and the partition resumed *before* handing off - closing
+ * out the PII-specific park is a distinct concern from whatever
+ * `resolveOutcome` does next, which may itself re-pause the partition under
+ * `ppaBreaker` if PPA delivery is *also* still failing; the brief
+ * resume-then-repause in that specific case is a real, harmless artifact of
+ * two independently-owned breakers each closing out their own domain
+ * (`circuit-breaker.service.ts`'s own comment on why the two are scoped
+ * separately), not a bug.
+ *
  * **Owns its own uncaught-exception discipline**, independently of
  * `createIngestionHandler`'s try/catch: this runs later, driven by
  * `setTimeout`, entirely outside that call's stack. An escape here is a
@@ -376,10 +510,26 @@ interface ParkParams {
  * message-processing failure any handler contract governs.
  */
 const parkAndReprobe = (params: ParkParams): void => {
-  const { attempt, message, at, correlationId, eventType, kafka, logger, config, breaker } = params;
+  const {
+    attempt,
+    message,
+    at,
+    correlationId,
+    eventType,
+    receivedAt,
+    kafka,
+    logger,
+    metrics,
+    config,
+    breaker,
+    deliver,
+    ppaRetry,
+    ppaBreaker,
+  } = params;
   const context: LogContext = { correlationId, eventType, serviceOperation: 'ingestion.pii' };
 
   const burstTransition = breaker.recordFailure();
+  metrics.setPiiBreakerState(burstTransition.tripped);
   logger.error(
     `PII secret store still unavailable after retrying at ${at} - parking event, pausing partition ${String(message.partition)} until it recovers`,
     undefined,
@@ -398,34 +548,38 @@ const parkAndReprobe = (params: ParkParams): void => {
       const outcome = attempt();
 
       if (!isPiiUnavailable(outcome)) {
-        try {
-          await kafka.advance(message.partition, message.offset);
-        } catch (err) {
-          // A broker problem, not a PII-secret problem (the same class the
-          // top-level handler's own catch treats as "surfaced loudly, not
-          // retried by this handler" elsewhere) - reprobing again on the
-          // same timer retries the commit along with everything else,
-          // rather than inventing a second, bespoke retry policy for it.
-          logger.error(`Failed to advance offset for a recovered parked event at ${at} - will retry`, err, context);
-          setTimeout(() => {
-            reprobe();
-          }, config.reprobeIntervalMs);
-          return;
-        }
-
         const transition = breaker.recordSuccess();
+        metrics.setPiiBreakerState(false);
         if (transition.justRecovered) {
-          logger.log(
-            `PII secret store recovered at ${at} - circuit breaker reset, resuming partition ${String(message.partition)}`,
-            context,
-          );
+          logger.log(`PII secret store recovered at ${at} - circuit breaker reset`, context);
         }
-        logResolvedOutcome(outcome, message, correlationId, logger);
-        kafka.resume(message.partition);
+        // The PII concern is closed; whatever this outcome now is (still
+        // owes PPA a delivery if `forwarded`, or a plain skip otherwise)
+        // goes through the same classification a fresh record would.
+        // **Only resume the partition this function itself paused if
+        // `resolveOutcome` actually settled the record here** - a still-
+        // transient PPA delivery hands pause/resume ownership to
+        // `parkAndReprobePpa` instead, and resuming on top of that would
+        // let kafkajs fetch new messages on this partition while a
+        // *different* record is still mid-park, breaking the one-reprobe-
+        // loop-per-partition invariant both park mechanisms rely on
+        // (`resolveOutcome`'s own comment on its return value). An advance
+        // failure inside `resolveOutcome` throws before either `return` is
+        // reached, so it lands in this function's own `catch` below and the
+        // partition correctly stays paused for the next reprobe tick.
+        const settled = await resolveOutcome(
+          outcome,
+          { message, at, correlationId, receivedAt },
+          { kafka, logger, metrics, deliver, ppaRetry, ppaBreaker },
+        );
+        if (settled) {
+          kafka.resume(message.partition);
+        }
         return;
       }
 
       const failureTransition = breaker.recordFailure();
+      metrics.setPiiBreakerState(failureTransition.tripped);
       logTripIfJust(
         failureTransition,
         `Circuit breaker tripped: ${String(failureTransition.consecutiveFailures)} consecutive PII secret failures - consumption paused on the affected partition(s) pending recovery`,
@@ -455,8 +609,7 @@ const parkAndReprobe = (params: ParkParams): void => {
  * A fallback for a case that cannot occur is dead code
  * (engineering-rules.md §5) - the same finding this story's own
  * `pii-secret.client.ts` and `tokenization.service.ts` already act on.
- */
-/**
+ *
  * **No `eventType` anywhere in this function, deliberately** - every reason
  * handled here fires *before* Phase 2's own classification ever resolves
  * one (`ingestion.service.ts`'s own `processRecord`: `unreadable` fails at
@@ -465,8 +618,15 @@ const parkAndReprobe = (params: ParkParams): void => {
  * outcome, not a case where it succeeded). Passing a fabricated value would
  * misrepresent exactly the gap `envelope-pipeline.service.ts`'s own comment
  * on `EnvelopePipelineOutcome` names for the reasons that *do* have one.
+ *
+ * **Every reason increments `mla_skipped_total{reason}`**, unconditionally,
+ * regardless of log level - `engineering-rules.md` §9: "a metric for every
+ * decision the code makes silently," including the debug-level structural
+ * skips (`egress`/`party-lookup`) that are never logged above debug.
  */
-const logIngestionSkip = (outcome: SkippedOutcome, at: string, correlationId: string, logger: Logger): void => {
+const logIngestionSkip = (outcome: SkippedOutcome, at: string, correlationId: string, deps: LogDeps): void => {
+  const { logger, metrics } = deps;
+  metrics.incrementSkip(outcome.reason);
   const base: LogContext = { correlationId, serviceOperation: 'ingestion.classification' };
   switch (outcome.reason) {
     case 'unreadable':
@@ -507,15 +667,20 @@ const logIngestionSkip = (outcome: SkippedOutcome, at: string, correlationId: st
  * As before, `detail` is interpolated with no `?? 'fallback'`: every
  * construction site in `envelope-pipeline.service.ts` for the four reasons
  * handled below supplies a required `string`, never `undefined`.
- */
-/**
+ *
  * **`eventType` *is* known for every reason handled here**, unlike
  * `logIngestionSkip` above - Phase 2's classification already succeeded by
  * the time any of these five fire (`envelope-pipeline.service.ts`'s own
  * comment on `EnvelopePipelineOutcome`); `outcome.eventType` is threaded
  * straight through rather than re-derived.
+ *
+ * **Every reason increments `mla_rejected_total{reason}`** - all five are
+ * permanent, offset-advancing rejections, distinct from `logIngestionSkip`'s
+ * structural skips above.
  */
-const logEnvelopeSkip = (outcome: SkippedOutcome, at: string, correlationId: string, logger: Logger): void => {
+const logEnvelopeSkip = (outcome: SkippedOutcome, at: string, correlationId: string, deps: LogDeps): void => {
+  const { logger, metrics } = deps;
+  metrics.incrementRejection(outcome.reason);
   const base: LogContext = { correlationId, eventType: outcome.eventType, serviceOperation: 'ingestion.envelope' };
   switch (outcome.reason) {
     case 'missing-signature':
@@ -564,14 +729,17 @@ const logEnvelopeSkip = (outcome: SkippedOutcome, at: string, correlationId: str
  * not just enough to look it up elsewhere. Reached both when the very first
  * delivery attempt is a 4xx and when `runPpaRetryBurst`'s own loop exits
  * early because a retry turned permanent (its own comment) - either way,
- * this is the one place a `client-error` result is logged.
+ * this is the one place a `client-error` result is logged, and the one
+ * place `mla_rejected_total{reason="client-error"}` is incremented.
  */
 const logPpaPermanentRejection = (
   delivery: Extract<PpaDeliveryResult, { outcome: 'client-error' }>,
   envelope: EventEnvelope,
   at: string,
-  logger: Logger,
+  deps: LogDeps,
 ): void => {
+  const { logger, metrics } = deps;
+  metrics.incrementRejection('client-error');
   logger.error(
     `PPA rejected the envelope at ${at} with HTTP ${String(delivery.status)} - permanent, advancing. Envelope: ${JSON.stringify(envelope)}`,
     undefined,
@@ -610,9 +778,12 @@ interface PpaParkParams {
   readonly delivery: PpaTransientResult;
   readonly message: ConsumedMessage;
   readonly at: string;
+  /** US-PERF-01's own clock start, carried through from the original consume - a parked-then-recovered record's ack latency is still observed, however long the park lasted. */
+  readonly receivedAt: number;
   readonly kafka: Pick<KafkaConnection, 'advance' | 'pause' | 'resume'>;
   readonly logger: Logger;
-  readonly ppaClient: PpaClient;
+  readonly metrics: Metrics;
+  readonly deliver: Deliver;
   readonly reprobeIntervalMs: number;
   readonly breaker: PpaCircuitBreaker;
 }
@@ -627,7 +798,7 @@ interface PpaParkParams {
  * `eachMessage`, never relies on Kafka redelivery, owns its own
  * uncaught-exception discipline). Differences, both deliberate:
  *
- * - **Retries the envelope directly** (`ppaClient.deliver(envelope)`), not
+ * - **Retries the envelope directly** (`deliver(envelope)`), not
  *   a recomputed `attempt()` - the envelope is already built; a PPA
  *   delivery failure has nothing upstream of it left to recompute, unlike
  *   the PII case where the whole pipeline decision is cheap to re-run.
@@ -647,7 +818,7 @@ interface PpaParkParams {
  *   the full reasoning for both scopes).
  */
 const parkAndReprobePpa = (params: PpaParkParams): void => {
-  const { envelope, delivery, message, at, kafka, logger, ppaClient, reprobeIntervalMs, breaker } = params;
+  const { envelope, delivery, message, at, receivedAt, kafka, logger, metrics, deliver, reprobeIntervalMs, breaker } = params;
   const { partition } = message;
   // The envelope already carries both fields - nothing to thread through
   // separately the way the PII secret's own `parkAndReprobe` needs
@@ -660,6 +831,7 @@ const parkAndReprobePpa = (params: PpaParkParams): void => {
   };
 
   const burstTransition = breaker.recordFailure(partition);
+  metrics.setPpaBreakerState(partition, burstTransition.tripped);
   logger.error(
     `${describePpaFailure(delivery)} at ${at} after retrying - parking event, pausing partition ${String(partition)} until it recovers`,
     undefined,
@@ -690,20 +862,23 @@ const parkAndReprobePpa = (params: PpaParkParams): void => {
     }
 
     const transition = breaker.recordSuccess(partition);
+    metrics.setPpaBreakerState(partition, false);
     if (transition.justRecovered) {
       logger.log(`PPA recovered at ${at} - circuit breaker reset, resuming partition ${String(partition)}`, context);
     }
     if (result.outcome === 'success') {
+      metrics.observeAckLatencyMs(Date.now() - receivedAt);
+      metrics.incrementForwarded(envelope.eventType);
       logger.log(`Forwarded ${envelope.eventType} (id=${envelope.id}) at ${at}`, context);
     } else {
-      logPpaPermanentRejection(result, envelope, at, logger);
+      logPpaPermanentRejection(result, envelope, at, { logger, metrics });
     }
     kafka.resume(partition);
   };
 
   const reprobe = async (): Promise<void> => {
     try {
-      const result = await ppaClient.deliver(envelope);
+      const result = await deliver(envelope);
 
       if (!isPpaTransient(result)) {
         await resolvePartition(result);
@@ -711,6 +886,7 @@ const parkAndReprobePpa = (params: PpaParkParams): void => {
       }
 
       const failureTransition = breaker.recordFailure(partition);
+      metrics.setPpaBreakerState(partition, failureTransition.tripped);
       logTripIfJust(
         failureTransition,
         `Circuit breaker tripped for partition ${String(partition)}: ${String(failureTransition.consecutiveFailures)} consecutive PPA delivery failures - consumption paused on this partition pending recovery`,
@@ -732,11 +908,13 @@ const parkAndReprobePpa = (params: PpaParkParams): void => {
 
 const PHASE_2_SKIP_REASONS: ReadonlySet<string> = new Set(['unreadable', 'fx-quote-rejected', 'unclassifiable', 'egress', 'party-lookup']);
 
-/** Logs an already-resolved outcome. Split out from the old `logOutcome` so `createIngestionHandler` can interleave the retry/park logic between computing an outcome and logging it. */
-const logResolvedOutcome = (outcome: EnvelopePipelineOutcome, message: ConsumedMessage, correlationId: string, logger: Logger): void => {
+/** Logs an already-resolved outcome and records its metric. Split out from the old `logOutcome` so `createIngestionHandler`/`resolveOutcome` can interleave the retry/park logic between computing an outcome and logging it. */
+const logResolvedOutcome = (outcome: EnvelopePipelineOutcome, message: ConsumedMessage, correlationId: string, deps: LogDeps): void => {
+  const { logger, metrics } = deps;
   const at = `partition ${String(message.partition)} offset ${message.offset}`;
 
   if (outcome.outcome === 'forwarded') {
+    metrics.incrementForwarded(outcome.envelope.eventType);
     logger.log(`Forwarded ${outcome.envelope.eventType} (id=${outcome.envelope.id}) at ${at}`, {
       correlationId: outcome.envelope.correlationId,
       eventType: outcome.envelope.eventType,
@@ -746,8 +924,8 @@ const logResolvedOutcome = (outcome: EnvelopePipelineOutcome, message: ConsumedM
   }
 
   if (PHASE_2_SKIP_REASONS.has(outcome.reason)) {
-    logIngestionSkip(outcome, at, correlationId, logger);
+    logIngestionSkip(outcome, at, correlationId, deps);
     return;
   }
-  logEnvelopeSkip(outcome, at, correlationId, logger);
+  logEnvelopeSkip(outcome, at, correlationId, deps);
 };

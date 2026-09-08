@@ -18,6 +18,8 @@ export interface KafkaConfig {
   fromBeginning: boolean;
   /** MLA's sole Kafka ingress - the audit topic, not a per-action primary topic (core-knowledge.md §2.1). */
   auditTopic: string;
+  /** Phase 6 (`plan.md` §9, US-MON-01): how often `KafkaClient` polls the broker's admin API for the per-partition `mla_consumer_lag` gauge (high-water mark minus this group's own committed offset). */
+  lagPollIntervalMs: number;
 }
 
 /**

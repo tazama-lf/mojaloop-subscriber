@@ -4,12 +4,14 @@ import type { FastifyInstance } from 'fastify';
 import { createHttpServer } from './clients/fastify.client';
 import { KafkaClient } from './clients/kafka.client';
 import { LoggerService } from './clients/logger.client';
+import { PromClientMetrics } from './clients/metrics.client';
 import { FilePiiSecretClient } from './clients/pii-secret.client';
 import { HttpsPpaClient } from './clients/ppa.client';
 import { FilePublicKeyStoreClient } from './clients/public-key-store.client';
 import type { Configuration } from './interfaces/config.interface';
 import type { KafkaConnection } from './interfaces/kafka.interface';
 import type { Logger } from './interfaces/logger.interface';
+import type { Metrics } from './interfaces/metrics.interface';
 import type { PpaClient } from './interfaces/ppa.interface';
 import { loadConfiguration } from './services/config.service';
 import { createHealthProvider, resolveKafkaReadiness, resolvePiiSecretReadiness } from './services/health.service';
@@ -37,6 +39,7 @@ const bootstrapLogger = new LoggerService('cch-mla', 'info', false);
 interface Service {
   config: Configuration;
   logger: Logger;
+  metrics: Metrics;
   server: FastifyInstance;
   kafka?: KafkaConnection;
   keyStore: FilePublicKeyStoreClient;
@@ -49,7 +52,12 @@ interface Service {
 const build = (): Service => {
   const config = loadConfiguration();
   const logger = new LoggerService(config.functionName, config.logLevel, config.logPretty);
-  const kafka = config.kafka.enabled ? new KafkaClient(config.kafka, logger) : undefined;
+  // Phase 6 (`plan.md` §9): one registry, built once here and injected -
+  // same composition-root discipline as every other client below. Handed to
+  // `KafkaClient` (per-partition lag/pause gauges), the HTTP server (the
+  // `/metrics` scrape route), and `createIngestionHandler` (everything else).
+  const metrics = new PromClientMetrics(config.functionName);
+  const kafka = config.kafka.enabled ? new KafkaClient(config.kafka, logger, metrics) : undefined;
   // US-MLA-05: built once here, at the composition root, and injected -
   // never a module-level singleton (engineering-rules.md §2.1). Loads
   // eagerly (its constructor reads the directory synchronously) so a
@@ -83,7 +91,18 @@ const build = (): Service => {
     () => resolvePiiSecretReadiness(secretStore.getSecret().outcome === 'available'),
   );
 
-  return { config, logger, server: createHttpServer(health), kafka, keyStore, secretStore, piiBreaker, ppaClient, ppaBreaker };
+  return {
+    config,
+    logger,
+    metrics,
+    server: createHttpServer(health, metrics),
+    kafka,
+    keyStore,
+    secretStore,
+    piiBreaker,
+    ppaClient,
+    ppaBreaker,
+  };
 };
 
 /**
@@ -113,6 +132,7 @@ const connectKafka = async (service: Service): Promise<void> => {
       createIngestionHandler({
         kafka: service.kafka,
         logger: service.logger,
+        metrics: service.metrics,
         keyStore: service.keyStore,
         secretStore: service.secretStore,
         piiRetry: service.config.pii,

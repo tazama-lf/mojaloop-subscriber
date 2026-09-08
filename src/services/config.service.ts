@@ -24,6 +24,8 @@ const DEFAULT_PII_MAX_RETRIES = 3;
 const DEFAULT_PII_RETRY_BASE_MS = 1000;
 const DEFAULT_PII_CIRCUIT_BREAKER_THRESHOLD = 5;
 const DEFAULT_PII_REPROBE_INTERVAL_MS = 10_000;
+/** Phase 6 (`plan.md` §9): frequent enough for a useful lag signal, infrequent enough not to hammer the broker's admin API - matches the PPA/PII reprobe intervals' own magnitude. */
+const DEFAULT_KAFKA_LAG_POLL_INTERVAL_MS = 10_000;
 const NO_BROKERS = 0;
 
 /** pino's level names. An unrecognised level is a config error, not a silent fallback to `info`. */
@@ -116,6 +118,7 @@ const loadKafka = (env: Environment): Configuration['kafka'] => {
     groupId: enabled ? readRequiredString(env, 'KAFKA_GROUP_ID') : readString(env, 'KAFKA_GROUP_ID', 'cch-mla-ingestion'),
     fromBeginning: readBoolean(env, 'KAFKA_FROM_BEGINNING', false),
     auditTopic: enabled ? readRequiredString(env, 'KAFKA_AUDIT_TOPIC') : readString(env, 'KAFKA_AUDIT_TOPIC', 'topic-event-audit'),
+    lagPollIntervalMs: readNumber(env, 'KAFKA_LAG_POLL_INTERVAL_MS', DEFAULT_KAFKA_LAG_POLL_INTERVAL_MS),
   };
 };
 

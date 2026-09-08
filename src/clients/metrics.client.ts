@@ -1,0 +1,149 @@
+// SPDX-License-Identifier: Apache-2.0
+import { Counter, Gauge, Histogram, Registry, collectDefaultMetrics } from 'prom-client';
+import type { Metrics } from '../interfaces/metrics.interface';
+
+/**
+ * The only module in this codebase that imports `prom-client` - the same
+ * discipline `logger.client.ts` already applies to `pino` and
+ * `ppa.client.ts`/`public-key-store.client.ts` apply to `node:fs`/`node:tls`
+ * (engineering-rules.md §2.1). Every named metric is registered once, here,
+ * at construction; `Metrics`'s own methods (`../interfaces/metrics.interface.ts`)
+ * are the only way any other file touches one.
+ *
+ * **Buckets for `mla_ack_latency_ms` are chosen around the 200ms p95 budget**
+ * (US-PERF-01) - dense below and around 200ms so a p95 breach is visible in
+ * a specific bucket rather than lost in a coarse one, with a long tail
+ * (up to 30s, plus `prom-client`'s own default `+Inf`) so a genuinely
+ * parked-then-recovered record's own multi-second-or-longer ack latency is
+ * still recorded, not clipped.
+ */
+const ACK_LATENCY_BUCKETS_MS = [10, 25, 50, 75, 100, 150, 200, 300, 500, 1000, 2000, 5000, 10000, 30000];
+
+const METRIC_PREFIX = 'mla_';
+
+export class PromClientMetrics implements Metrics {
+  private readonly registry: Registry;
+  private readonly skipped: Counter<'reason'>;
+  private readonly rejected: Counter<'reason'>;
+  private readonly tokenizationFailures: Counter;
+  private readonly forwarded: Counter<'event_type'>;
+  private readonly deliveryOutcomes: Counter<'outcome'>;
+  private readonly piiBreakerState: Gauge;
+  private readonly ppaBreakerState: Gauge<'partition'>;
+  private readonly partitionPaused: Gauge<'partition'>;
+  private readonly consumerLag: Gauge<'partition'>;
+  private readonly ackLatencyMs: Histogram;
+
+  constructor(functionName: string) {
+    this.registry = new Registry();
+    this.registry.setDefaultLabels({ service: functionName });
+    // Standard process/event-loop metrics (CPU, RSS, event-loop lag) -
+    // useful on any Prometheus-scraped Node service, not specific to this
+    // pipeline's own domain, so registered here rather than named in
+    // `Metrics`'s own interface.
+    collectDefaultMetrics({ register: this.registry, prefix: METRIC_PREFIX });
+
+    this.skipped = new Counter({
+      name: `${METRIC_PREFIX}skipped_total`,
+      help: 'Records skipped for a structural reason (unreadable, fx-quote-rejected, egress, party-lookup, unclassifiable) - never alerted.',
+      labelNames: ['reason'],
+      registers: [this.registry],
+    });
+    this.rejected = new Counter({
+      name: `${METRIC_PREFIX}rejected_total`,
+      help: 'Records permanently rejected (missing/invalid signature, key-source outage, incomplete/invalid envelope, PPA client-error) - alerted.',
+      labelNames: ['reason'],
+      registers: [this.registry],
+    });
+    this.tokenizationFailures = new Counter({
+      name: `${METRIC_PREFIX}tokenization_failures_total`,
+      help: 'Occurrences of a pii-secret-unavailable result - one per attempt, including retries, not only terminal failures.',
+      registers: [this.registry],
+    });
+    this.forwarded = new Counter({
+      name: `${METRIC_PREFIX}forwarded_total`,
+      help: 'Envelopes forwarded to PPA and durably delivered (HTTP 200), by eventType.',
+      labelNames: ['event_type'],
+      registers: [this.registry],
+    });
+    this.deliveryOutcomes = new Counter({
+      name: `${METRIC_PREFIX}ppa_delivery_outcomes_total`,
+      help: 'Every PpaClient.deliver call outcome (success/client-error/server-error/timeout/tls-handshake-failure/network-error) - one per HTTP round trip, including retries.',
+      labelNames: ['outcome'],
+      registers: [this.registry],
+    });
+    this.piiBreakerState = new Gauge({
+      name: `${METRIC_PREFIX}pii_breaker_state`,
+      help: 'The PII secret process-wide circuit breaker: 1 while tripped, 0 otherwise. No labels - deliberately one series, unlike the per-partition PPA breaker below (see circuit-breaker.service.ts).',
+      registers: [this.registry],
+    });
+    this.ppaBreakerState = new Gauge({
+      name: `${METRIC_PREFIX}ppa_breaker_state`,
+      help: 'PPA per-partition circuit breaker: 1 while a given partition breaker is tripped, 0 otherwise. One series per partition, deliberately not flattened to a single gauge (see ppa-circuit-breaker.service.ts).',
+      labelNames: ['partition'],
+      registers: [this.registry],
+    });
+    this.partitionPaused = new Gauge({
+      name: `${METRIC_PREFIX}partition_paused`,
+      help: 'This codebase reading of US-MON-01 paused-offset-rate: 1 while a partition is paused (consumption withheld pending retry/reprobe), 0 otherwise - a state gauge, not a literal rate, since the source acceptance criterion does not define one.',
+      labelNames: ['partition'],
+      registers: [this.registry],
+    });
+    this.consumerLag = new Gauge({
+      name: `${METRIC_PREFIX}consumer_lag`,
+      help: 'Consumer lag per partition: the broker high-water mark minus the last offset this instance has processed.',
+      labelNames: ['partition'],
+      registers: [this.registry],
+    });
+    this.ackLatencyMs = new Histogram({
+      name: `${METRIC_PREFIX}ack_latency_ms`,
+      help: 'Milliseconds from Kafka consume to PPA HTTP 200 (US-PERF-01, 200ms p95 budget) - observed only on a successful delivery.',
+      buckets: ACK_LATENCY_BUCKETS_MS,
+      registers: [this.registry],
+    });
+  }
+
+  incrementSkip(reason: string): void {
+    this.skipped.inc({ reason });
+  }
+
+  incrementRejection(reason: string): void {
+    this.rejected.inc({ reason });
+  }
+
+  incrementTokenizationFailure(): void {
+    this.tokenizationFailures.inc();
+  }
+
+  incrementForwarded(eventType: string): void {
+    this.forwarded.inc({ event_type: eventType });
+  }
+
+  incrementDeliveryOutcome(outcome: string): void {
+    this.deliveryOutcomes.inc({ outcome });
+  }
+
+  setPiiBreakerState(open: boolean): void {
+    this.piiBreakerState.set(open ? 1 : 0);
+  }
+
+  setPpaBreakerState(partition: number, open: boolean): void {
+    this.ppaBreakerState.set({ partition: String(partition) }, open ? 1 : 0);
+  }
+
+  setPartitionPaused(partition: number, paused: boolean): void {
+    this.partitionPaused.set({ partition: String(partition) }, paused ? 1 : 0);
+  }
+
+  setConsumerLag(partition: number, lag: number): void {
+    this.consumerLag.set({ partition: String(partition) }, lag);
+  }
+
+  observeAckLatencyMs(ms: number): void {
+    this.ackLatencyMs.observe(ms);
+  }
+
+  async render(): Promise<string> {
+    return await this.registry.metrics();
+  }
+}

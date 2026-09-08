@@ -35,6 +35,8 @@ describe('loadConfiguration', () => {
       expect(config.kafka.clientId).toBe('cch-mla');
       expect(config.kafka.groupId).toBe('cch-mla-ingestion');
       expect(config.kafka.fromBeginning).toBe(false);
+      // Phase 6 (`plan.md` §9): the mla_consumer_lag poll interval.
+      expect(config.kafka.lagPollIntervalMs).toBe(10_000);
     });
 
     it('defaults the audit topic to the confirmed topic name, not the POC placeholder', () => {
@@ -103,6 +105,7 @@ describe('loadConfiguration', () => {
         PII_RETRY_BASE_MS: '500',
         PII_CIRCUIT_BREAKER_THRESHOLD: '7',
         PII_REPROBE_INTERVAL_MS: '15000',
+        KAFKA_LAG_POLL_INTERVAL_MS: '5000',
       });
 
       expect(config.functionName).toBe('mla-one');
@@ -113,6 +116,7 @@ describe('loadConfiguration', () => {
       expect(config.logPretty).toBe(true);
       expect(config.kafka.clientId).toBe('mla-client');
       expect(config.kafka.fromBeginning).toBe(true);
+      expect(config.kafka.lagPollIntervalMs).toBe(5000);
       expect(config.ppa.baseUrl).toBe('https://ppa.internal:8443');
       expect(config.ppa.timeoutMs).toBe(2500);
       expect(config.ppa.maxRetries).toBe(5);

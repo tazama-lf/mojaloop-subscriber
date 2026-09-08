@@ -3,6 +3,7 @@ import { KafkaClient } from '../src/clients/kafka.client';
 import type { KafkaConfig } from '../src/interfaces/config.interface';
 import type { ConsumedMessage, MessageHandler } from '../src/interfaces/kafka.interface';
 import type { Logger } from '../src/interfaces/logger.interface';
+import type { Metrics } from '../src/interfaces/metrics.interface';
 
 type EachMessageCallback = (payload: {
   partition: number;
@@ -18,14 +19,24 @@ const mockConsumer = {
   pause: jest.fn(),
   resume: jest.fn(),
 };
+/** Phase 6 (`plan.md` §9): the separate admin connection `mla_consumer_lag` polls through. */
+const mockAdmin = {
+  connect: jest.fn<Promise<void>, []>(),
+  disconnect: jest.fn<Promise<void>, []>(),
+  fetchTopicOffsets: jest.fn(),
+  fetchOffsets: jest.fn(),
+};
 const mockConsumerFactory = jest.fn((_options: unknown) => mockConsumer);
-const mockKafkaFactory = jest.fn((_options: unknown) => ({ consumer: mockConsumerFactory }));
+const mockAdminFactory = jest.fn(() => mockAdmin);
+const mockKafkaFactory = jest.fn((_options: unknown) => ({ consumer: mockConsumerFactory, admin: mockAdminFactory }));
 
 jest.mock('kafkajs', () => ({
   Kafka: function Kafka(options: unknown) {
     return mockKafkaFactory(options);
   },
 }));
+
+const LAG_POLL_INTERVAL_MS = 10_000;
 
 const config: KafkaConfig = {
   enabled: true,
@@ -34,25 +45,49 @@ const config: KafkaConfig = {
   groupId: 'cch-mla-dedicated',
   fromBeginning: false,
   auditTopic: 'topic-event-audit',
+  lagPollIntervalMs: LAG_POLL_INTERVAL_MS,
 };
 
 const logger: Logger = { log: jest.fn(), warn: jest.fn(), debug: jest.fn(), error: jest.fn() };
 
+const buildMetrics = (): jest.Mocked<Metrics> => ({
+  incrementSkip: jest.fn(),
+  incrementRejection: jest.fn(),
+  incrementTokenizationFailure: jest.fn(),
+  incrementForwarded: jest.fn(),
+  incrementDeliveryOutcome: jest.fn(),
+  setPiiBreakerState: jest.fn(),
+  setPpaBreakerState: jest.fn(),
+  setPartitionPaused: jest.fn(),
+  setConsumerLag: jest.fn(),
+  observeAckLatencyMs: jest.fn(),
+  render: jest.fn(),
+});
+
+/** Every `connect()`-calling test starts the real (fake-timer-driven) lag-poll interval - swept up here so no test leaks a pending timer into the next one. */
+beforeEach(() => {
+  jest.useFakeTimers();
+});
+afterEach(() => {
+  jest.useRealTimers();
+});
+
 describe('KafkaClient', () => {
   it('builds the consumer against the configured brokers and the dedicated group id (R-18)', () => {
-    new KafkaClient(config, logger);
+    new KafkaClient(config, logger, buildMetrics());
 
     expect(mockKafkaFactory).toHaveBeenCalledWith({ clientId: 'cch-mla', brokers: ['broker-1:9092', 'broker-2:9092'] });
     expect(mockConsumerFactory).toHaveBeenCalledWith({ groupId: 'cch-mla-dedicated' });
   });
 
   it('reports disconnected before anything has connected', () => {
-    expect(new KafkaClient(config, logger).isConnected()).toBe(false);
+    expect(new KafkaClient(config, logger, buildMetrics()).isConnected()).toBe(false);
   });
 
   it('reports connected once the broker connection succeeds', async () => {
     mockConsumer.connect.mockResolvedValue(undefined);
-    const client = new KafkaClient(config, logger);
+    mockAdmin.connect.mockResolvedValue(undefined);
+    const client = new KafkaClient(config, logger, buildMetrics());
 
     await client.connect();
 
@@ -63,7 +98,7 @@ describe('KafkaClient', () => {
 
   it('stays disconnected when the broker connection fails, so readiness reports DOWN', async () => {
     mockConsumer.connect.mockRejectedValue(new Error('connection refused'));
-    const client = new KafkaClient(config, logger);
+    const client = new KafkaClient(config, logger, buildMetrics());
 
     await expect(client.connect()).rejects.toThrow('connection refused');
     expect(client.isConnected()).toBe(false);
@@ -71,13 +106,16 @@ describe('KafkaClient', () => {
 
   it('reports disconnected after disconnecting', async () => {
     mockConsumer.connect.mockResolvedValue(undefined);
+    mockAdmin.connect.mockResolvedValue(undefined);
     mockConsumer.disconnect.mockResolvedValue(undefined);
-    const client = new KafkaClient(config, logger);
+    mockAdmin.disconnect.mockResolvedValue(undefined);
+    const client = new KafkaClient(config, logger, buildMetrics());
     await client.connect();
 
     await client.disconnect();
 
     expect(mockConsumer.disconnect).toHaveBeenCalledTimes(1);
+    expect(mockAdmin.disconnect).toHaveBeenCalledTimes(1);
     expect(client.isConnected()).toBe(false);
     expect(logger.log).toHaveBeenCalledWith('Kafka consumer disconnected', { serviceOperation: 'KafkaClient.disconnect' });
   });
@@ -85,7 +123,7 @@ describe('KafkaClient', () => {
   describe('subscribe', () => {
     it('subscribes to the configured audit topic with fromBeginning as configured (US-MLA-01 Method step 3)', async () => {
       mockConsumer.subscribe.mockResolvedValue(undefined);
-      const client = new KafkaClient(config, logger);
+      const client = new KafkaClient(config, logger, buildMetrics());
 
       await client.subscribe();
 
@@ -95,7 +133,7 @@ describe('KafkaClient', () => {
 
     it('passes fromBeginning through as configured, never hardcoded (N6)', async () => {
       mockConsumer.subscribe.mockResolvedValue(undefined);
-      const client = new KafkaClient({ ...config, fromBeginning: true }, logger);
+      const client = new KafkaClient({ ...config, fromBeginning: true }, logger, buildMetrics());
 
       await client.subscribe();
 
@@ -106,7 +144,7 @@ describe('KafkaClient', () => {
   describe('run', () => {
     it('runs with autoCommit: false - the offset contract is never delegated to the client library (N1)', async () => {
       mockConsumer.run.mockResolvedValue(undefined);
-      const client = new KafkaClient(config, logger);
+      const client = new KafkaClient(config, logger, buildMetrics());
 
       await client.run(jest.fn<Promise<void>, [ConsumedMessage]>());
 
@@ -126,7 +164,7 @@ describe('KafkaClient', () => {
           },
         });
       });
-      const client = new KafkaClient(config, logger);
+      const client = new KafkaClient(config, logger, buildMetrics());
       const handler = jest.fn<Promise<void>, [ConsumedMessage]>().mockResolvedValue(undefined);
 
       await client.run(handler);
@@ -148,7 +186,7 @@ describe('KafkaClient', () => {
           message: { offset: '1', key: null, value: null, headers: {}, timestamp: '1' },
         });
       });
-      const client = new KafkaClient(config, logger);
+      const client = new KafkaClient(config, logger, buildMetrics());
       const handler = jest.fn<Promise<void>, [ConsumedMessage]>().mockResolvedValue(undefined);
 
       await client.run(handler);
@@ -163,7 +201,7 @@ describe('KafkaClient', () => {
           message: { offset: '1', key: null, value: null, headers: undefined as unknown as Record<string, unknown>, timestamp: '1' },
         });
       });
-      const client = new KafkaClient(config, logger);
+      const client = new KafkaClient(config, logger, buildMetrics());
       const handler = jest.fn<Promise<void>, [ConsumedMessage]>().mockResolvedValue(undefined);
 
       await client.run(handler);
@@ -178,7 +216,7 @@ describe('KafkaClient', () => {
           message: { offset: '1', key: null, value: null, headers: { repeated: [Buffer.from('first'), 'second'] }, timestamp: '1' },
         });
       });
-      const client = new KafkaClient(config, logger);
+      const client = new KafkaClient(config, logger, buildMetrics());
       const handler = jest.fn<Promise<void>, [ConsumedMessage]>().mockResolvedValue(undefined);
 
       await client.run(handler);
@@ -190,7 +228,7 @@ describe('KafkaClient', () => {
   describe('advance', () => {
     it('commits one past the consumed offset - Kafka’s own "next record to read" contract', async () => {
       mockConsumer.commitOffsets.mockResolvedValue(undefined);
-      const client = new KafkaClient(config, logger);
+      const client = new KafkaClient(config, logger, buildMetrics());
 
       await client.advance(2, '76316');
 
@@ -199,7 +237,7 @@ describe('KafkaClient', () => {
 
     it('does the +1 in BigInt, not Number - correct even past Number.MAX_SAFE_INTEGER', async () => {
       mockConsumer.commitOffsets.mockResolvedValue(undefined);
-      const client = new KafkaClient(config, logger);
+      const client = new KafkaClient(config, logger, buildMetrics());
 
       await client.advance(0, '9007199254740993');
 
@@ -208,22 +246,131 @@ describe('KafkaClient', () => {
   });
 
   describe('pause / resume', () => {
-    it('pauses the given partition on the configured topic and logs it (US-MLA-07 primitive)', () => {
-      const client = new KafkaClient(config, logger);
+    it('pauses the given partition on the configured topic, sets mla_partition_paused, and logs it (US-MLA-07 primitive)', () => {
+      const metrics = buildMetrics();
+      const client = new KafkaClient(config, logger, metrics);
 
       client.pause(5);
 
       expect(mockConsumer.pause).toHaveBeenCalledWith([{ topic: 'topic-event-audit', partitions: [5] }]);
+      expect(metrics.setPartitionPaused).toHaveBeenCalledWith(5, true);
       expect(logger.warn).toHaveBeenCalledWith('Paused partition 5', { serviceOperation: 'KafkaClient.pause' });
     });
 
-    it('resumes the given partition on the configured topic and logs it', () => {
-      const client = new KafkaClient(config, logger);
+    it('resumes the given partition on the configured topic, clears mla_partition_paused, and logs it', () => {
+      const metrics = buildMetrics();
+      const client = new KafkaClient(config, logger, metrics);
 
       client.resume(5);
 
       expect(mockConsumer.resume).toHaveBeenCalledWith([{ topic: 'topic-event-audit', partitions: [5] }]);
+      expect(metrics.setPartitionPaused).toHaveBeenCalledWith(5, false);
       expect(logger.log).toHaveBeenCalledWith('Resumed partition 5', { serviceOperation: 'KafkaClient.resume' });
+    });
+  });
+
+  /**
+   * Phase 6 (`plan.md` §9, US-MON-01): `mla_consumer_lag` per partition -
+   * broker high-water mark minus this group's own *committed* offset (this
+   * class's own comment on why committed, not fetch position). One admin
+   * poll tick, driven by the fake-timer interval `connect()` starts.
+   */
+  describe('consumer lag polling', () => {
+    const connectAndFlush = async (client: KafkaClient): Promise<void> => {
+      mockConsumer.connect.mockResolvedValue(undefined);
+      mockAdmin.connect.mockResolvedValue(undefined);
+      await client.connect();
+      await jest.advanceTimersByTimeAsync(LAG_POLL_INTERVAL_MS);
+    };
+
+    it('reports high-water-mark minus committed offset per partition', async () => {
+      mockAdmin.fetchTopicOffsets.mockResolvedValue([
+        { partition: 0, offset: '100', high: '100', low: '0' },
+        { partition: 1, offset: '50', high: '50', low: '0' },
+      ]);
+      mockAdmin.fetchOffsets.mockResolvedValue([
+        {
+          topic: 'topic-event-audit',
+          partitions: [
+            { partition: 0, offset: '70', metadata: null },
+            { partition: 1, offset: '50', metadata: null },
+          ],
+        },
+      ]);
+      const metrics = buildMetrics();
+      const client = new KafkaClient(config, logger, metrics);
+
+      await connectAndFlush(client);
+
+      expect(metrics.setConsumerLag).toHaveBeenCalledWith(0, 30);
+      expect(metrics.setConsumerLag).toHaveBeenCalledWith(1, 0);
+    });
+
+    it('reports zero lag for a partition with no committed offset yet, when fromBeginning is false - the same point kafkajs itself starts consuming from', async () => {
+      mockAdmin.fetchTopicOffsets.mockResolvedValue([{ partition: 3, offset: '500', high: '500', low: '0' }]);
+      mockAdmin.fetchOffsets.mockResolvedValue([
+        { topic: 'topic-event-audit', partitions: [{ partition: 3, offset: '-1', metadata: null }] },
+      ]);
+      const metrics = buildMetrics();
+      const client = new KafkaClient(config, logger, metrics);
+
+      await connectAndFlush(client);
+
+      expect(metrics.setConsumerLag).toHaveBeenCalledWith(3, 0);
+    });
+
+    it('reports the full high-low backlog for a partition with no committed offset yet, when fromBeginning is true', async () => {
+      mockAdmin.fetchTopicOffsets.mockResolvedValue([{ partition: 3, offset: '500', high: '500', low: '200' }]);
+      mockAdmin.fetchOffsets.mockResolvedValue([
+        { topic: 'topic-event-audit', partitions: [{ partition: 3, offset: '-1', metadata: null }] },
+      ]);
+      const metrics = buildMetrics();
+      const client = new KafkaClient({ ...config, fromBeginning: true }, logger, metrics);
+
+      await connectAndFlush(client);
+
+      expect(metrics.setConsumerLag).toHaveBeenCalledWith(3, 300);
+    });
+
+    it('polls again on the next tick, not just once', async () => {
+      mockAdmin.fetchTopicOffsets.mockResolvedValue([{ partition: 0, offset: '10', high: '10', low: '0' }]);
+      mockAdmin.fetchOffsets.mockResolvedValue([
+        { topic: 'topic-event-audit', partitions: [{ partition: 0, offset: '10', metadata: null }] },
+      ]);
+      const client = new KafkaClient(config, logger, buildMetrics());
+      await connectAndFlush(client);
+
+      await jest.advanceTimersByTimeAsync(LAG_POLL_INTERVAL_MS);
+
+      expect(mockAdmin.fetchTopicOffsets).toHaveBeenCalledTimes(2);
+    });
+
+    it('logs a poll failure and keeps polling, rather than crashing the process', async () => {
+      mockAdmin.fetchTopicOffsets.mockRejectedValueOnce(new Error('admin unreachable')).mockResolvedValue([]);
+      mockAdmin.fetchOffsets.mockResolvedValue([]);
+      const client = new KafkaClient(config, logger, buildMetrics());
+
+      await connectAndFlush(client);
+
+      expect(logger.error).toHaveBeenCalledWith('Failed to poll consumer lag', expect.any(Error), { serviceOperation: 'KafkaClient.lag' });
+
+      await jest.advanceTimersByTimeAsync(LAG_POLL_INTERVAL_MS);
+      expect(mockAdmin.fetchTopicOffsets).toHaveBeenCalledTimes(2);
+    });
+
+    it('stops polling once disconnected', async () => {
+      mockAdmin.fetchTopicOffsets.mockResolvedValue([]);
+      mockAdmin.fetchOffsets.mockResolvedValue([]);
+      mockConsumer.disconnect.mockResolvedValue(undefined);
+      mockAdmin.disconnect.mockResolvedValue(undefined);
+      const client = new KafkaClient(config, logger, buildMetrics());
+      await connectAndFlush(client);
+      const pollsBeforeDisconnect = mockAdmin.fetchTopicOffsets.mock.calls.length;
+
+      await client.disconnect();
+      await jest.advanceTimersByTimeAsync(LAG_POLL_INTERVAL_MS * 3);
+
+      expect(mockAdmin.fetchTopicOffsets.mock.calls.length).toBe(pollsBeforeDisconnect);
     });
   });
 });
