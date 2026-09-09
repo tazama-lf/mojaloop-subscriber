@@ -1,0 +1,60 @@
+{
+  "label": "validate-25tps",
+  "elapsedS": 120.026,
+  "accountedFor": 3001,
+  "forwarded": 696,
+  "verdict": {
+    "samples": 696,
+    "withinBudget": 696,
+    "fraction": 1,
+    "measuredAtMs": 200,
+    "meets": true
+  },
+  "peakLag": 0,
+  "finalLag": 0,
+  "failures": [],
+  "samples": [
+    {
+      "elapsedS": 20,
+      "forwarded": 116,
+      "ackSamples": 116,
+      "totalLag": 0,
+      "maxPartitionLag": 0
+    },
+    {
+      "elapsedS": 40,
+      "forwarded": 232,
+      "ackSamples": 232,
+      "totalLag": 0,
+      "maxPartitionLag": 0
+    },
+    {
+      "elapsedS": 60.1,
+      "forwarded": 348,
+      "ackSamples": 348,
+      "totalLag": 0,
+      "maxPartitionLag": 0
+    },
+    {
+      "elapsedS": 80.1,
+      "forwarded": 464,
+      "ackSamples": 464,
+      "totalLag": 0,
+      "maxPartitionLag": 0
+    },
+    {
+      "elapsedS": 100.1,
+      "forwarded": 580,
+      "ackSamples": 580,
+      "totalLag": 0,
+      "maxPartitionLag": 0
+    },
+    {
+      "elapsedS": 120,
+      "forwarded": 696,
+      "ackSamples": 696,
+      "totalLag": 0,
+      "maxPartitionLag": 0
+    }
+  ]
+}

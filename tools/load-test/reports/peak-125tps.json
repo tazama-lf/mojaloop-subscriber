@@ -1,0 +1,88 @@
+{
+  "label": "peak-125tps",
+  "elapsedS": 300.033,
+  "accountedFor": 37504,
+  "forwarded": 8702,
+  "verdict": {
+    "samples": 8702,
+    "withinBudget": 8702,
+    "fraction": 1,
+    "measuredAtMs": 200,
+    "meets": true
+  },
+  "peakLag": 0,
+  "finalLag": 0,
+  "failures": [],
+  "samples": [
+    {
+      "elapsedS": 30,
+      "forwarded": 886,
+      "ackSamples": 886,
+      "totalLag": 0,
+      "maxPartitionLag": 0
+    },
+    {
+      "elapsedS": 60.1,
+      "forwarded": 1743,
+      "ackSamples": 1743,
+      "totalLag": 0,
+      "maxPartitionLag": 0
+    },
+    {
+      "elapsedS": 90.1,
+      "forwarded": 2627,
+      "ackSamples": 2627,
+      "totalLag": 0,
+      "maxPartitionLag": 0
+    },
+    {
+      "elapsedS": 120.1,
+      "forwarded": 3486,
+      "ackSamples": 3486,
+      "totalLag": 0,
+      "maxPartitionLag": 0
+    },
+    {
+      "elapsedS": 150.1,
+      "forwarded": 4369,
+      "ackSamples": 4369,
+      "totalLag": 0,
+      "maxPartitionLag": 0
+    },
+    {
+      "elapsedS": 180.2,
+      "forwarded": 5230,
+      "ackSamples": 5230,
+      "totalLag": 0,
+      "maxPartitionLag": 0
+    },
+    {
+      "elapsedS": 210.2,
+      "forwarded": 6110,
+      "ackSamples": 6110,
+      "totalLag": 0,
+      "maxPartitionLag": 0
+    },
+    {
+      "elapsedS": 240.2,
+      "forwarded": 6971,
+      "ackSamples": 6971,
+      "totalLag": 0,
+      "maxPartitionLag": 0
+    },
+    {
+      "elapsedS": 270.2,
+      "forwarded": 7850,
+      "ackSamples": 7850,
+      "totalLag": 0,
+      "maxPartitionLag": 0
+    },
+    {
+      "elapsedS": 300,
+      "forwarded": 8702,
+      "ackSamples": 8702,
+      "totalLag": 0,
+      "maxPartitionLag": 0
+    }
+  ]
+}

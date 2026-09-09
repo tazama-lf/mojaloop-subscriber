@@ -1,0 +1,39 @@
+{
+  "label": "selftest-no-load",
+  "elapsedS": 12.011,
+  "accountedFor": 0,
+  "forwarded": 0,
+  "verdict": {
+    "samples": 0,
+    "withinBudget": 0,
+    "fraction": 0,
+    "measuredAtMs": 200,
+    "meets": false
+  },
+  "peakLag": 0,
+  "finalLag": 0,
+  "failures": [],
+  "samples": [
+    {
+      "elapsedS": 4,
+      "forwarded": 0,
+      "ackSamples": 0,
+      "totalLag": 0,
+      "maxPartitionLag": 0
+    },
+    {
+      "elapsedS": 8,
+      "forwarded": 0,
+      "ackSamples": 0,
+      "totalLag": 0,
+      "maxPartitionLag": 0
+    },
+    {
+      "elapsedS": 12,
+      "forwarded": 0,
+      "ackSamples": 0,
+      "totalLag": 0,
+      "maxPartitionLag": 0
+    }
+  ]
+}

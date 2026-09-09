@@ -1,0 +1,67 @@
+{
+  "label": "stepdown-125-to-25",
+  "elapsedS": 170.027,
+  "accountedFor": 6000,
+  "forwarded": 1392,
+  "verdict": {
+    "samples": 1392,
+    "withinBudget": 1392,
+    "fraction": 1,
+    "measuredAtMs": 200,
+    "meets": true
+  },
+  "peakLag": 0,
+  "finalLag": 0,
+  "failures": [],
+  "samples": [
+    {
+      "elapsedS": 25,
+      "forwarded": 688,
+      "ackSamples": 688,
+      "totalLag": 0,
+      "maxPartitionLag": 0
+    },
+    {
+      "elapsedS": 50,
+      "forwarded": 956,
+      "ackSamples": 956,
+      "totalLag": 0,
+      "maxPartitionLag": 0
+    },
+    {
+      "elapsedS": 75.1,
+      "forwarded": 1152,
+      "ackSamples": 1152,
+      "totalLag": 0,
+      "maxPartitionLag": 0
+    },
+    {
+      "elapsedS": 100.1,
+      "forwarded": 1300,
+      "ackSamples": 1300,
+      "totalLag": 0,
+      "maxPartitionLag": 0
+    },
+    {
+      "elapsedS": 125.1,
+      "forwarded": 1392,
+      "ackSamples": 1392,
+      "totalLag": 0,
+      "maxPartitionLag": 0
+    },
+    {
+      "elapsedS": 150.1,
+      "forwarded": 1392,
+      "ackSamples": 1392,
+      "totalLag": 0,
+      "maxPartitionLag": 0
+    },
+    {
+      "elapsedS": 170,
+      "forwarded": 1392,
+      "ackSamples": 1392,
+      "totalLag": 0,
+      "maxPartitionLag": 0
+    }
+  ]
+}
