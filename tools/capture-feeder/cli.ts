@@ -22,13 +22,37 @@ function parseDelayPartition(raw: string): DelayPartitionSpec {
   return { partition: Number(match[1]), delayMs: Number(match[2]) };
 }
 
+function parseIndex(piece: string, raw: string): number {
+  const value = Number(piece.trim());
+  if (!Number.isInteger(value) || value < 0) {
+    throw new Error(`Invalid index "${piece}" in "${raw}" - expected a non-negative integer`);
+  }
+  return value;
+}
+
+/**
+ * A comma-separated list of indices, each either a single position (`10`) or
+ * an inclusive range (`0-499`).
+ *
+ * Ranges exist for Phase 7's load test (plan.md §10): measuring ack latency
+ * requires records that actually reach PPA, and every real captured signature
+ * fails verification against locally generated keys (§13.1 - the DFSP public
+ * keys are still unavailable), so a load feed has to re-sign its whole input.
+ * Naming 500 indices individually to do that is not a usable interface.
+ * Ranges are bounded by what the caller writes rather than by the record
+ * count, so an over-wide range (`--resign 0-9999` on a 500-record capture) is
+ * harmless - these lists are membership tests, not iteration bounds.
+ */
 function parseIndexList(raw: string): number[] {
-  return raw.split(',').map((piece) => {
-    const value = Number(piece.trim());
-    if (!Number.isInteger(value) || value < 0) {
-      throw new Error(`Invalid index "${piece}" - expected a non-negative integer`);
+  return raw.split(',').flatMap((piece) => {
+    const rangeMatch = /^\s*(\d+)\s*-\s*(\d+)\s*$/.exec(piece);
+    if (rangeMatch?.[1] !== undefined && rangeMatch[2] !== undefined) {
+      const start = parseIndex(rangeMatch[1], raw);
+      const end = parseIndex(rangeMatch[2], raw);
+      if (end < start) throw new Error(`Invalid range "${piece.trim()}" - end is before start`);
+      return Array.from({ length: end - start + 1 }, (_unused, offset) => start + offset);
     }
-    return value;
+    return [parseIndex(piece, raw)];
   });
 }
 
@@ -50,6 +74,7 @@ export function parseCliArgs(argv: string[]): CliOptions {
     resignIndices: [],
     tamperBodyIndices: [],
     loop: false,
+    quiet: false,
   };
 
   let i = 0;
@@ -91,6 +116,16 @@ export function parseCliArgs(argv: string[]): CliOptions {
     '--loop': () => {
       options.loop = true;
     },
+    '--tps': (f) => {
+      const value = Number(next(f));
+      if (!Number.isFinite(value) || value <= 0) throw new Error(`--tps must be a positive number (got "${String(value)}")`);
+      options.tps = value;
+      // The per-record line would itself throttle the producer at these rates.
+      options.quiet = true;
+    },
+    '--quiet': () => {
+      options.quiet = true;
+    },
   };
 
   while (i < argv.length) {
@@ -105,6 +140,11 @@ export function parseCliArgs(argv: string[]): CliOptions {
 
   if (options.files.length === 0) {
     throw new Error('At least one --file <path> is required');
+  }
+
+  // Both express a send rate; honouring one would silently ignore the other.
+  if (options.tps !== undefined && options.speedMode === 'real') {
+    throw new Error('--tps and --speed real/Nx both set the send rate - use one or the other');
   }
 
   return options;

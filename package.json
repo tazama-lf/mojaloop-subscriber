@@ -15,7 +15,7 @@
     "lint": "npm run lint:eslint && npm run lint:prettier",
     "lint:eslint": "eslint \"**/*.ts\"",
     "lint:prettier": "prettier --check \"**/*.ts\"",
-    "test": "jest --config=jest.config.ts --passWithNoTests --forceExit",
+    "test": "jest --config=jest.config.ts --passWithNoTests",
     "test:watch": "jest --config=jest.config.ts --watch",
     "harness:up": "docker compose -f docker-compose.dev.yml up -d",
     "harness:down": "docker compose -f docker-compose.dev.yml down",
@@ -29,7 +29,8 @@
     "golden": "ts-node --project tools/tsconfig.json -r dotenv/config tools/golden/run-golden.ts",
     "golden:record": "ts-node --project tools/tsconfig.json -r dotenv/config tools/golden/run-golden.ts --record",
     "golden:ingestion": "ts-node --project tools/tsconfig.json -r dotenv/config tools/golden/run-ingestion-golden.ts",
-    "golden:ingestion:record": "ts-node --project tools/tsconfig.json -r dotenv/config tools/golden/run-ingestion-golden.ts --record"
+    "golden:ingestion:record": "ts-node --project tools/tsconfig.json -r dotenv/config tools/golden/run-ingestion-golden.ts --record",
+    "golden:ingestion:all": "ts-node --project tools/tsconfig.json -r dotenv/config tools/golden/run-ingestion-golden.ts --all"
   },
   "author": "Paysys Labs",
   "license": "Apache-2.0",

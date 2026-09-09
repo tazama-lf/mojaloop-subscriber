@@ -1,17 +1,15 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: Apache-2.0
-import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
-import { createHash } from 'node:crypto';
-import { join } from 'node:path';
-import { loadRecords } from '../capture-feeder/load-records';
-import { processRecord } from '../../src/services/ingestion.service';
-import type { SkipReason } from '../../src/services/ingestion.service';
-import type { EventType } from '../../src/interfaces/event-envelope.interface';
+import { buildGolden, countDecisions, goldenPath, recordGolden, reportFailure, verifyGolden } from './ingestion-golden';
+import { captures, type Capture } from './captures';
 import { print, printError } from '../lib/print';
 
 /**
  * `tools/golden/run-ingestion-golden.ts` — the decision-level companion to
- * `run-golden.ts` (plan.md §5's exit criterion, "the golden file matches").
+ * `run-golden.ts` (plan.md §5's exit criterion, "the golden file matches"),
+ * for **one** named capture; `--all` runs the whole checked-in registry
+ * (`captures.ts`) in one command. Both modes share `ingestion-golden.ts`, so
+ * they agree by construction on what "matches the golden" means.
  *
  * `run-golden.ts` proves Kafka *fidelity* - a record survives a real broker
  * round trip unchanged. It cannot say anything about Phase 2's own
@@ -38,26 +36,20 @@ import { print, printError } from '../lib/print';
  * Usage:
  *   npm run golden:ingestion        -- --name raw_topic_slice_partition2 --file <path>
  *   npm run golden:ingestion:record -- --name raw_topic_slice_partition2 --file <path>
+ *   npm run golden:ingestion:all                  # every capture in captures.ts - the CI form
+ *   npm run golden:ingestion:all -- --record      # re-record the whole set after an intended change
  */
-
-interface CanonicalOutcome {
-  outcome: 'forwarded' | 'skipped';
-  reason?: SkipReason;
-  eventType?: EventType;
-  /** sha256 of the JSON-serialised selected body - full fidelity without inflating the golden file, matching `tools/golden/canonicalize.ts`'s own `valueDigest` convention. */
-  bodyDigest?: string;
-}
-
-type GoldenFile = Record<string, CanonicalOutcome[]>;
 
 interface Args {
   name: string;
   files: string[];
   record: boolean;
+  /** `--all`: run every capture in `tools/golden/captures.ts` instead of one named pair. Phase 7's own first checklist item (plan.md §10). */
+  all: boolean;
 }
 
 function parseArgs(argv: string[]): Args {
-  const args: Args = { name: '', files: [], record: false };
+  const args: Args = { name: '', files: [], record: false, all: false };
 
   let i = 0;
   const next = (flagName: string): string => {
@@ -75,6 +67,9 @@ function parseArgs(argv: string[]): Args {
     '--record': () => {
       args.record = true;
     },
+    '--all': () => {
+      args.all = true;
+    },
   };
 
   while (i < argv.length) {
@@ -86,115 +81,109 @@ function parseArgs(argv: string[]): Args {
     i += 1;
   }
 
-  if (args.name === '') throw new Error('--name <golden-name> is required');
-  if (args.files.length === 0) throw new Error('At least one --file <path> is required');
+  // `--all` supplies both from the registry, so neither is required with it.
+  if (args.all) {
+    if (args.name !== '' || args.files.length > 0) {
+      throw new Error('--all runs the whole capture registry; it cannot be combined with --name or --file');
+    }
+    return args;
+  }
+
+  if (args.name === '') throw new Error('--name <golden-name> is required (or --all for every capture)');
+  if (args.files.length === 0) throw new Error('At least one --file <path> is required (or --all for every capture)');
   return args;
 }
 
-const GOLDEN_DIR = join(__dirname, 'goldens');
-
-function goldenPath(name: string): string {
-  return join(GOLDEN_DIR, `ingestion_${name}.golden.json`);
-}
-
-function digest(value: string): string {
-  return createHash('sha256').update(value).digest('hex');
-}
-
-/** Mirrors `processRecord`'s own input contract: a raw Kafka message value, `string | null` (`ConsumedMessage.value`) - never a pre-parsed object. */
-function canonicalizeOutcome(value: string): CanonicalOutcome {
-  const outcome = processRecord(value);
-  if (outcome.outcome === 'forwarded') {
-    return { outcome: 'forwarded', eventType: outcome.eventType, bodyDigest: digest(JSON.stringify(outcome.body)) };
+/**
+ * Guards the capture files themselves, not just the decisions computed from
+ * them. A golden alone cannot catch a fixture that lost records:
+ * re-recording would simply bake the smaller file in as the new truth.
+ * Asserting `captures.ts`'s own stated `recordCount` makes that loud instead.
+ */
+function checkRecordCount(capture: Capture): string | undefined {
+  const decisions = countDecisions(buildGolden(capture.files));
+  if (decisions !== capture.recordCount) {
+    return `expected ${String(capture.recordCount)} records, capture now holds ${String(decisions)}`;
   }
-  return { outcome: 'skipped', reason: outcome.reason };
+  return undefined;
+}
+
+function recordOne(name: string, files: string[]): void {
+  const golden = buildGolden(files);
+  print(`Computed ${String(countDecisions(golden))} decision(s) across ${String(Object.keys(golden).length)} partition(s).`);
+  recordGolden(name, golden);
+  print(`Recorded golden: ${goldenPath(name)}`);
 }
 
 /**
- * Grouped by partition, in the capture's own timestamp/partition/offset
- * order (`load-records.ts`) - per-partition order is what a real consumer
- * sees; `processRecord` has no cross-record state, so nothing here depends
- * on that order for correctness, only for a stable, diffable golden.
+ * `plan.md` §10's first Phase 7 item, as one command with one exit code:
+ * every capture in `captures.ts` against its own golden.
+ *
+ * **Every capture runs before anything exits.** Bailing on the first
+ * regression would report one failure and hide the other six, which is the
+ * opposite of what a regression sweep is for; failures accumulate and the
+ * process exits once, non-zero, with all of them printed.
  */
-function buildGolden(files: string[]): GoldenFile {
-  const records = loadRecords(files);
-  const golden: GoldenFile = {};
-  for (const record of records) {
-    const partitionKey = String(record.partitionID);
-    const bucket = golden[partitionKey] ?? [];
-    bucket.push(canonicalizeOutcome(JSON.stringify(record.value.payload)));
-    golden[partitionKey] = bucket;
-  }
-  return golden;
-}
+function runAll(record: boolean): void {
+  print(`${record ? 'Recording' : 'Verifying'} ${String(captures.length)} capture(s) from the registry.\n`);
+  const failures: string[] = [];
 
-interface Mismatch {
-  partition: string;
-  index: number;
-  expected?: CanonicalOutcome;
-  actual?: CanonicalOutcome;
-}
-
-/** Per-partition, position-by-position - same convention as `tools/golden/diff.ts`, reimplemented rather than shared because the compared shape (a decision, not a Kafka record) is unrelated to that module's `CanonicalRecord`. */
-function diffGolden(expected: GoldenFile, actual: GoldenFile): { ok: boolean; mismatches: Mismatch[] } {
-  const mismatches: Mismatch[] = [];
-  const partitions = new Set([...Object.keys(expected), ...Object.keys(actual)]);
-
-  for (const partition of partitions) {
-    const expectedRecords = expected[partition] ?? [];
-    const actualRecords = actual[partition] ?? [];
-    const length = Math.max(expectedRecords.length, actualRecords.length);
-    for (let index = 0; index < length; index += 1) {
-      const expectedRecord = expectedRecords[index];
-      const actualRecord = actualRecords[index];
-      if (JSON.stringify(expectedRecord) !== JSON.stringify(actualRecord)) {
-        mismatches.push({ partition, index, expected: expectedRecord, actual: actualRecord });
-      }
+  for (const capture of captures) {
+    if (record) {
+      recordOne(capture.name, capture.files);
+      continue;
     }
+
+    const countError = checkRecordCount(capture);
+    if (countError !== undefined) {
+      printError(`FAIL  ${capture.name} - ${countError}`);
+      failures.push(capture.name);
+      continue;
+    }
+
+    const result = verifyGolden(capture.name, capture.files);
+    if (result.status === 'pass') {
+      print(`PASS  ${capture.name} - ${String(result.decisions)} decision(s)`);
+      continue;
+    }
+    printError(`FAIL  ${capture.name}`);
+    reportFailure(capture.name, result);
+    failures.push(capture.name);
   }
 
-  return { ok: mismatches.length === 0, mismatches };
+  if (failures.length > 0) {
+    printError(`\n${String(failures.length)} of ${String(captures.length)} capture(s) FAILED: ${failures.join(', ')}`);
+    process.exitCode = 1;
+    return;
+  }
+  if (!record) print(`\nAll ${String(captures.length)} captures match their checked-in ingestion goldens.`);
 }
 
-function printMismatches(mismatches: Mismatch[]): void {
-  const MAX_SHOWN = 10;
-  mismatches.slice(0, MAX_SHOWN).forEach((m) => {
-    print(`  partition ${m.partition} index ${String(m.index)}:`);
-    print(`    expected: ${m.expected !== undefined ? JSON.stringify(m.expected) : '(missing)'}`);
-    print(`    actual:   ${m.actual !== undefined ? JSON.stringify(m.actual) : '(missing)'}`);
-  });
-  if (mismatches.length > MAX_SHOWN) print(`  ... and ${String(mismatches.length - MAX_SHOWN)} more`);
+function runOne(args: Args): void {
+  print(`Loading source: ${args.files.join(', ')}`);
+
+  if (args.record) {
+    recordOne(args.name, args.files);
+    return;
+  }
+
+  const result = verifyGolden(args.name, args.files);
+  if (result.status !== 'pass') {
+    reportFailure(args.name, result);
+    process.exitCode = 1;
+    return;
+  }
+  print(`Computed ${String(result.decisions)} decision(s).`);
+  print(`PASS - "${args.name}" matches its checked-in ingestion golden.`);
 }
 
 function main(): void {
   const args = parseArgs(process.argv.slice(2));
-
-  print(`Loading source: ${args.files.join(', ')}`);
-  const golden = buildGolden(args.files);
-  const total = Object.values(golden).reduce((sum, records) => sum + records.length, 0);
-  print(`Computed ${String(total)} decision(s) across ${String(Object.keys(golden).length)} partition(s).`);
-
-  if (args.record) {
-    if (!existsSync(GOLDEN_DIR)) mkdirSync(GOLDEN_DIR, { recursive: true });
-    writeFileSync(goldenPath(args.name), `${JSON.stringify(golden, null, 2)}\n`);
-    print(`Recorded golden: ${goldenPath(args.name)}`);
+  if (args.all) {
+    runAll(args.record);
     return;
   }
-
-  if (!existsSync(goldenPath(args.name))) {
-    printError(`No golden recorded yet for "${args.name}" - run with --record first.`);
-    process.exitCode = 1;
-    return;
-  }
-  const storedGolden = JSON.parse(readFileSync(goldenPath(args.name), 'utf-8')) as GoldenFile;
-  const diff = diffGolden(storedGolden, golden);
-  if (!diff.ok) {
-    printError(`REGRESSION - decisions differ from the checked-in golden (${String(diff.mismatches.length)} mismatch(es)):`);
-    printMismatches(diff.mismatches);
-    process.exitCode = 1;
-    return;
-  }
-  print(`PASS - "${args.name}" matches its checked-in ingestion golden.`);
+  runOne(args);
 }
 
 main();

@@ -29,7 +29,7 @@ function listScenarios(): void {
 async function runFeederScenario(scenario: Scenario): Promise<void> {
   const args = parseCliArgs(scenario.feederArgs ?? []);
   const records = loadRecords(args.files);
-  const items = applyScenarios(records, args);
+  const { items } = applyScenarios(records, args);
   await produce(items, args);
 }
 

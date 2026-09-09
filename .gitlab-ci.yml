@@ -48,9 +48,32 @@ test:
   <<: *node_setup
   script:
     - npm test
+  # `npm test` deliberately carries no `--forceExit` (Phase 7): the suite was
+  # verified to exit cleanly on its own with zero open handles, so a future
+  # leaked timer or unclosed connection must surface as a hang here rather
+  # than being silently force-exited past. This timeout is what turns that
+  # hang into a loud, bounded failure (engineering-rules.md N10).
+  timeout: 15 minutes
   coverage: '/All files[^|]*\|[^|]*\s+([\d\.]+)/'
   artifacts:
     when: always
     paths:
       - coverage/
     expire_in: 1 week
+
+# plan.md §10's first Phase 7 item: "all five folders, the partition-2 slice,
+# and the 500-record export, each against its golden file, in CI." Runs every
+# capture in tools/golden/captures.ts against its checked-in decision-level
+# golden, and asserts each capture still holds the record count that registry
+# states - a fixture that lost records would otherwise pass, since re-recording
+# would simply bake the smaller file in as the new truth.
+#
+# No broker, no stub, no generated certs/keys/secret: every decision this
+# compares runs inside `processRecord`, a pure function with no I/O, so this
+# job needs nothing but `npm ci`.
+regression:
+  stage: verify
+  <<: *node_setup
+  script:
+    - npm run golden:ingestion:all
+  timeout: 15 minutes

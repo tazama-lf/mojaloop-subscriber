@@ -37,6 +37,27 @@ const loadPrivateKey = (dfspId: string): string => {
  * (`jws.interface.ts`'s doc comment) - never a three-part compact JWS
  * string.
  */
+/**
+ * Whether `resignPayload` would succeed on this record, asked **before**
+ * calling it rather than by catching what it throws (engineering-rules.md
+ * §6.2 - never turn a failure into control flow via `catch`). The two
+ * conditions below are exactly the two `resignPayload` throws on, in the
+ * same order, so a change to one without the other is a compile-visible
+ * edit rather than a silent drift.
+ *
+ * **Why this predicate exists at all.** `--resign` was built in Phase 3 for
+ * naming two or three indices by hand, where a record that cannot be signed
+ * is a typo worth aborting on. Phase 7's load test re-signs a whole capture
+ * (`--resign 0-499`), and 214 of the 500 records there genuinely cannot be
+ * signed - 148 carry no body at all (every one an `egress` record, dropped
+ * by canonical selection long before JWS verification runs) and 66 carry no
+ * `fspiop-source`. Aborting the feed on those would make a full-capture
+ * re-sign impossible, while signing them is not merely unnecessary but
+ * meaningless: none of them ever reaches the signature check.
+ */
+export const isResignable = (payload: AuditRecordBody): boolean =>
+  payload.content.headers['fspiop-source'] !== undefined && selectPayload(payload) !== undefined;
+
 export const resignPayload = (payload: AuditRecordBody): AuditRecordBody => {
   const dfspId = payload.content.headers['fspiop-source'];
   if (dfspId === undefined) {

@@ -1,0 +1,2142 @@
+{
+  "0": [
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "FXQUOTE",
+      "bodyDigest": "61b09c39829cc6504cc749c01aa0faaa11f7b00326d894520d321dd936644d83"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "fx-quote-rejected"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "FXQUOTE",
+      "bodyDigest": "65f54d02529f57da1930252fdbd4d2a4ff37f3d8bc02a724b4a259758fc1a107"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "FXQUOTE",
+      "bodyDigest": "4ca8afbb55ab91837690c0d35d68757e67a218388c776a34695da586b3603c2c"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "fx-quote-rejected"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "fx-quote-rejected"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "FXQUOTE",
+      "bodyDigest": "3565a61029bedbfee1bf3e43b948223b49c18a856e3db27d09a3371b1f194d32"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "fx-quote-rejected"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "FXQUOTE",
+      "bodyDigest": "2f07f59ca7bab44efe1a2721cfd0369b50e79d006872c3329b8720477ad5029d"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "fx-quote-rejected"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "FXQUOTE",
+      "bodyDigest": "d2b5d38726fdd8ba0fc3289a05f140a1041d66de4616eaceb657b97a7df0e1b0"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    }
+  ],
+  "1": [
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "FXQUOTE",
+      "bodyDigest": "37e4eafadc65b70fb370385f0aa2710bef20846562ef0d45b4a0975c277a4fc9"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "FXQUOTE",
+      "bodyDigest": "58aceb4b182e302329fd05220ffa169aa94a6f36b155fe79fc3f5b9b9e8bc19c"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "fx-quote-rejected"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "fx-quote-rejected"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "TRANSFER",
+      "bodyDigest": "ecdc08109a90be6bb7505be91d368f8f37acfd7b189be5db28ddd745c9018ac2"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "FXQUOTE",
+      "bodyDigest": "8cc08b27ff5be9f1a0e21394a8e8f88ed3b75e4cc20ccd30e41ce895fc64b060"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "FXQUOTE",
+      "bodyDigest": "900fcf45f978bce3292fe8a16bd0f5e3439bc59494fc0a42ab423ef052497d98"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "QUOTE",
+      "bodyDigest": "7d7fc99caf2ecf6961274b7b7a7db32712a5ce009b4a5a640ec243e11ce3c8aa"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "QUOTE",
+      "bodyDigest": "6a2a2b86a3683c1c237e16ba597504444900943f167eaf5dec98599dccc38248"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "FXTRANSFER",
+      "bodyDigest": "8719ed0c2cde98ff3eb84c2bb32f057cd76a06b1d896f7af2f1d8f488af961e8"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "FXTRANSFER",
+      "bodyDigest": "bf54c6468a026a35a08d0c6f1a54c63b4059aa8f67aa548034daeebbff2d2900"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "TRANSFER",
+      "bodyDigest": "66e662cdee09654524f60d7c15c64d45b61df2d57b7003ef43adc3faa8ab1e04"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "TRANSFER",
+      "bodyDigest": "86b4320156619f73000da5a40d00a02dac2bdd683c3b4d4fb713ec5697a5a482"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    }
+  ],
+  "2": [
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "FXQUOTE",
+      "bodyDigest": "2ab64dbd73e45ddff6fb250906a648009559b89e01af2477726987644dfa1831"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "FXQUOTE",
+      "bodyDigest": "8adb26499882df4840bc2465577456ee5474457cae83f53ae2878a70a939d3e6"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "FXTRANSFER",
+      "bodyDigest": "3a7504157af702b258dc9b09005fba5ee6e79009b972932db78027988c30a5b2"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "FXTRANSFER",
+      "bodyDigest": "46bbb561f1876c0766c910d6f1e2bf3c7d215a7515d695e6ef4e47a37e0cf4af"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "TRANSFER",
+      "bodyDigest": "71ecf1caab04eb18e5fb05434385319b27c3a13a6fa45d4c7ef560168f25903c"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "TRANSFER",
+      "bodyDigest": "cf60d7ae27af618195c8f1ee6d4b0f83d50a311bb25a44b078e7cd46dcf12b00"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "FXQUOTE",
+      "bodyDigest": "c13d02ab46c40badc178e3e82c7ed3e429d1ee88ab4dd80f320708e0e19e13e4"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "FXQUOTE",
+      "bodyDigest": "509b68f3482413534a570b7605e75b16f9ad681b528a25945b377d06521d5499"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "QUOTE",
+      "bodyDigest": "b493aa795fe6f6ddea8fd3465ac60c3d6368f3cf775bac3c5507efcbb76aa60a"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "QUOTE",
+      "bodyDigest": "9cedf37fd111a7b0c42faccb9b4c817ffacda84c46ea4d78046edb9094536667"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "FXTRANSFER",
+      "bodyDigest": "dcedaa0bc75aea60d9222d3280cfffd757f041056efa9701f99a2f4be53ebb93"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "FXTRANSFER",
+      "bodyDigest": "c53b2746d618c015a78db01eecc401d8eec3700d4a99082af83094b722a9a676"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "TRANSFER",
+      "bodyDigest": "b3ffa61a49e8e658eb28d186e574d3d9771a2d8eee9749724d0f99669f33325b"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "TRANSFER",
+      "bodyDigest": "a7e16b275f2343937e852cb0630c0549f49b4a1709914716326c2acbe6f1c74a"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "FXQUOTE",
+      "bodyDigest": "453b6c676e726ca23623916b12bf8c47a4a3ec7da21e6b06ce6ae9d0a4befc97"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    }
+  ],
+  "3": [
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "FXQUOTE",
+      "bodyDigest": "94c4409a3df3e00dde026e848c736a17217c26f28e4daa443c36eb5bdf21219e"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "fx-quote-rejected"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "FXQUOTE",
+      "bodyDigest": "3df17440a5177395fb476c6c431c6ca5389f09f432b69f5ba23e3cb11aff610a"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "FXQUOTE",
+      "bodyDigest": "b2b976b3d25d8f9639260ded8e24ef882f92557ff33c1804dfaef61e6695ca87"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "fx-quote-rejected"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "fx-quote-rejected"
+    }
+  ],
+  "4": [
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "TRANSFER",
+      "bodyDigest": "34764e37994f7b5045e62fbaa975efee91301455a48e9d146d4ea0905d05ae48"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    }
+  ],
+  "5": [
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "FXQUOTE",
+      "bodyDigest": "a1e902ef4f867fb7348cd5e6b73e6646368c98566bbb8ada89292acbd2938a1a"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "FXQUOTE",
+      "bodyDigest": "4e8f276cfa788abb12654c74fb559af6c925ea1772c5701da280a7cacb481fce"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "FXQUOTE",
+      "bodyDigest": "c810bfe85e68060ae08f7b32d36b18b38eec3bed25a92f068a56f16e47529b8d"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "fx-quote-rejected"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "fx-quote-rejected"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "fx-quote-rejected"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "TRANSFER",
+      "bodyDigest": "095585b54b6413d9dda87387c19af5f01e70a2dd568bc0d37cb33088c0d51263"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "FXQUOTE",
+      "bodyDigest": "757c064758f8993c20d4d684ea26ce374831bab755fede1d0d73c9db3f4b8b6e"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "FXQUOTE",
+      "bodyDigest": "e13cc76d098af20e360519bbc3bc5c957ca1a803046c8ac28b24257f9d891d7e"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "QUOTE",
+      "bodyDigest": "a6691e2a9b9d0ea21f52bcb45f2bed28ff715380c7eea7499756164d3c3c7eae"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "QUOTE",
+      "bodyDigest": "04d0f2392c8c787c4ceba3a717fa27eaf0cdf7a4ba1390a95ac2bf3d2a7d3488"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "FXTRANSFER",
+      "bodyDigest": "2d80871d78f479b2e7910854270ff50e25adb42f51757ef290ff1dc9b943ff88"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "FXTRANSFER",
+      "bodyDigest": "a301a0fb7e3b842e34b95ad858020abbfdf9f2bef72d26487e777349def6eef5"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "TRANSFER",
+      "bodyDigest": "1a237af034eedc7a3e61ee2d3f51a1256545d3779500c0634138bec193b19b0f"
+    }
+  ],
+  "6": [
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "FXQUOTE",
+      "bodyDigest": "64fa996f7f1f72baa54144b6e24be83b6dc945c1a30d22b1ba1b7bf22f8542c6"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "fx-quote-rejected"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "FXQUOTE",
+      "bodyDigest": "bc9311afe39d2c040d37d548e61dd7f108eff3710a2d845e05f877c0f231ec68"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "fx-quote-rejected"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "FXQUOTE",
+      "bodyDigest": "c5f1c83f2544f40f0b75d28d82a15d7dfce54a8c217c6db7902fc82a833ee201"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "fx-quote-rejected"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "FXQUOTE",
+      "bodyDigest": "87ea2a89b6cde1f3c3c71d3e920d4da8a79b01c3e3f3cf5c3227d20c962e00bc"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "fx-quote-rejected"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "FXQUOTE",
+      "bodyDigest": "bf76d11513c41ed7bc7701f47e69f72b06132cc1bfe1a8506f6e5ef30c934963"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "FXQUOTE",
+      "bodyDigest": "3b81adb945f60565a10b083eacf62f04334a6354fa851d6f7809d4f8736360a8"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "FXQUOTE",
+      "bodyDigest": "27652d6914c471229932dda91a9b5d64b446c27f2b79f0ac87c02281002d5b8a"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "QUOTE",
+      "bodyDigest": "497a1024e263fa871172ebb58cb5fe0140b31f9b430e19d913176af75b562398"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    }
+  ],
+  "7": [
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "TRANSFER",
+      "bodyDigest": "e8b000781d109fb95588e2983d89c62a6af627910d0b268f04a7762cf12ca77b"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "FXQUOTE",
+      "bodyDigest": "a9250b2eb075ca9ed8ca6e37512afa4e20f8be65d43d2ff3eb5b38f782e212f6"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "FXQUOTE",
+      "bodyDigest": "ca9f0448c4ae4a12ebf3899d56b25c8747038beead0eba912c98248b19dfc4fe"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "QUOTE",
+      "bodyDigest": "b32f4ecb983fb9dd2af2d169d13b0d93fd72bb4562783a271d8549a4c344e484"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "QUOTE",
+      "bodyDigest": "023d4db7a39fca962b3d8fcf2ba3c5b9526686987d81a7e8bec019cbfc025842"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "FXTRANSFER",
+      "bodyDigest": "5c8847e06657a60bcf93c790a3fa9b5e7a4068f9b47dddebeabc93a8e7d05985"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "FXTRANSFER",
+      "bodyDigest": "5f933195f8ee5fe3d1915e0728065643097989a6d37485bd1856642458d7fa39"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "TRANSFER",
+      "bodyDigest": "9ce77c297bf0980660e93f5bdedb18628130d600a71815bf2bb5e7aa2c8d1f34"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "TRANSFER",
+      "bodyDigest": "a931f816b91a163d73a7c3ac8f46897e7863e3994f65c789aa274c45b150891b"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "FXQUOTE",
+      "bodyDigest": "ae8b5933b60a2aa91cb752097c69198e1df47d723a687eee1e5701c9515a7ceb"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "FXQUOTE",
+      "bodyDigest": "0a66e42d8706f96f302f5506c838561ebe2e8c91166b947fe0ffa0c14362f07c"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "QUOTE",
+      "bodyDigest": "f2e680b3494bc680dcffb31f6ace10714800a7c136e59c8b7140848495460bbf"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "QUOTE",
+      "bodyDigest": "cbc293f8269e1bd1f927e8a49da5b785439a6706e10db5b0e90687fc5dac98ad"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "FXTRANSFER",
+      "bodyDigest": "473ae040b4483d440e67b5e558d0d48e026f0cf8c07264cc3b22be64e807e208"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "FXTRANSFER",
+      "bodyDigest": "d3ac6ce753ebd439d0402e48ce338956c8f216cad705810088c044981d61f3ce"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "TRANSFER",
+      "bodyDigest": "c7cbf7456efbd3a821827de5d0f50e791619fe6e153635e0fbe097a7ad69012a"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    }
+  ],
+  "8": [
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "FXQUOTE",
+      "bodyDigest": "7f082e4bc4c75798f77bcf450fb8d0ff635862fb4753098c1c3d10babe0fcc1c"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "fx-quote-rejected"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "TRANSFER",
+      "bodyDigest": "166cc6b68072d2550b08c243289125f1d9cdcb34e407bcb6afe01e03f0e08fc6"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "TRANSFER",
+      "bodyDigest": "26ec62b76bfebf63c9f61484df8a5d321cb389f46b8e7cdf20d72c8eeea1f0c1"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "FXQUOTE",
+      "bodyDigest": "31dcbe5d6bbf68196a36988673b75edd3065abde05e4d79d2dc8964d720933d1"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "FXQUOTE",
+      "bodyDigest": "ed7f1319d68b0d2608101092685642bd3e77e633e2af8c834393c8e5c89788d1"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "QUOTE",
+      "bodyDigest": "e42183180aa39a46fd654596c84ce32c9b1dbba391a5208667585ceae07c1d12"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "QUOTE",
+      "bodyDigest": "caff973e8546002bc2624553d9ca5202d454ba901d4f061b97d5ebd79768124d"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "FXTRANSFER",
+      "bodyDigest": "4b7e01dd41fd3a9e0454b67b9c4954439d6a104fb781e9586316a1755cbce456"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "FXTRANSFER",
+      "bodyDigest": "05a47f01e86b6646f24dddf27aa687e98cf5e2ff1270964e31c93ac6cc51b490"
+    }
+  ],
+  "9": [
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "FXQUOTE",
+      "bodyDigest": "690a3e4e03a848b5d1cf750ab5a838c08bac3c67fb2929d5f3116905e9aefbd5"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "fx-quote-rejected"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "FXQUOTE",
+      "bodyDigest": "38e1537de6407cffd6974004b24ea573df3a2692104ab46e503e0d80152bfc87"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "FXQUOTE",
+      "bodyDigest": "4000521e7736f4ed03256a05085297ac55971d4a58e9314cbaca50480a27c761"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "FXQUOTE",
+      "bodyDigest": "d72ac2cef0bfd8cef82feb84680a31031de19a37c8b14bee5276687c3cfb31a6"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "QUOTE",
+      "bodyDigest": "0c328b014f966d1764c1c9deaf7677b4e172ec51e2eb3e78c32d0d2dfacc3b94"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "QUOTE",
+      "bodyDigest": "9a597be55c2b27d1f93db9bbaccec9d4ad38cd9443900dd233a997f784cad614"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "FXTRANSFER",
+      "bodyDigest": "e9d3822d5d5a75c66d2cbda02b9a1e079763611f38a699e11b5bfaf2656c5fcb"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "FXTRANSFER",
+      "bodyDigest": "9432bc77688fe8b2eb8ca3b5fcd0de840af52812d799f7a9b01d115eab475c9b"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "FXTRANSFER",
+      "bodyDigest": "2cdb52f11eb3cf1ad9575559fc2dd8414202901d5f3610857361400181ad9523"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "FXTRANSFER",
+      "bodyDigest": "30e07723febcd405e4aa7e313a9cf7b0f673b20d04b978062e5a4ab3c4ffdb34"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "TRANSFER",
+      "bodyDigest": "317256beeb3b5ff9697b1ace1a00b4d01bb5822eba74b97120037161ea1e9bfe"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "TRANSFER",
+      "bodyDigest": "7bd78c80540a3a6ad6c0163a255d5775626e786462804edfcc8310a7a5c6b960"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "TRANSFER",
+      "bodyDigest": "254242a4bc4888712cb80dc13fa891af1c7196e488b1d85bbf36f0eda06faf5f"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "TRANSFER",
+      "bodyDigest": "e848d976df167c5f96d54972da0604c35cb87885f48aa1c67d75ab5caea51de8"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    }
+  ],
+  "10": [
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "TRANSFER",
+      "bodyDigest": "5352f1975ebd45eb23fc41ec41b337a02566de4a810f164f86663880a5629ee0"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "FXQUOTE",
+      "bodyDigest": "75ba170b456ab35acf311907d5c7a8f3eee7814e8357b1780a9caf1e4800596a"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "FXQUOTE",
+      "bodyDigest": "46376d888df2bf2e7165fa7a6f228220780082d5ec0a6e32df838f53feb81daa"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "QUOTE",
+      "bodyDigest": "668ade1ffb7ed9a76cd21798dacafb76b31197f70d5748958fa9ceb1cb514fc9"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "QUOTE",
+      "bodyDigest": "d73224652aaca7462bef291efe850c10115d21c1e6d58989f17828ad32de9965"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "FXTRANSFER",
+      "bodyDigest": "409f03eae8705c34e2c0212ca732ff09072c9343e25ee7c376856e9b201ed6d2"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "FXTRANSFER",
+      "bodyDigest": "81397a5caf46a2e861c2325a60ad97bc008ac0aa3b77399fbac5f47eee922f97"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "TRANSFER",
+      "bodyDigest": "57d6cfd0be0083e11b04d613977220801e274d5870137b278c6af622bfebc38c"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "TRANSFER",
+      "bodyDigest": "fc97b4cf26ebb5bf5699be40f2ded60b752a676434e9b470024102825a385217"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "FXQUOTE",
+      "bodyDigest": "6031ad2c7fb1928d5b762183a6757398f60b249b4005bfd914a9b0476e559fb9"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "FXQUOTE",
+      "bodyDigest": "4597e47fa89496ac3db35e220975dd4f9cf10e72ab3af59fb0fd45d7a8d071c7"
+    }
+  ],
+  "11": [
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "TRANSFER",
+      "bodyDigest": "b74ae8dea17d0c502605a853026938a77549aa532082a8b0342b4b4afa43ca97"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "FXQUOTE",
+      "bodyDigest": "565003ff8e434a16bcecc45244d5e20a43d68d3e5618004dcf2a88c53577c618"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "FXQUOTE",
+      "bodyDigest": "3e613c080ffb02dd87763070f379d726c00257f4cb46ca1e0da15f035a67e26c"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "QUOTE",
+      "bodyDigest": "1e3e3543c07156a57538ede7ea2257de5d6d8c27ccc7daca830be2b711ad95e8"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "QUOTE",
+      "bodyDigest": "5edbdfea50190743793f3c5c0daf4338e18a5821063a40bc2dcc8c2708048ea7"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "FXTRANSFER",
+      "bodyDigest": "b324fade73804667622e52941218a5de7395029458af2cac6cda9227142b9d0f"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "FXTRANSFER",
+      "bodyDigest": "fbc8f67bc3f65ed69aa1b8c432961f449a0d299521b0ad2449c7e442bd42423a"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "TRANSFER",
+      "bodyDigest": "12f6554cfd269e0b1839fbb2a0ad9155891f9851b235ab224f53bfab32bc24ee"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "TRANSFER",
+      "bodyDigest": "b1d5a2fcd7aba74af9dc032a8dfe7a0240270086188faa93715ebada402825ab"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "FXQUOTE",
+      "bodyDigest": "3b3fd261a9e5007524998955a423185372d888212fda3a5833c317ed72579944"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "FXQUOTE",
+      "bodyDigest": "f9897ad5af43eca5ae4f11e5d7da05df1d9621fc40c792a622f33d2061c2acc7"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    }
+  ]
+}

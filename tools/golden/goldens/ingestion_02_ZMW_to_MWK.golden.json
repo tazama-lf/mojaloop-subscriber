@@ -1,0 +1,92 @@
+{
+  "11": [
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "party-lookup"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "FXQUOTE",
+      "bodyDigest": "565003ff8e434a16bcecc45244d5e20a43d68d3e5618004dcf2a88c53577c618"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "FXQUOTE",
+      "bodyDigest": "3e613c080ffb02dd87763070f379d726c00257f4cb46ca1e0da15f035a67e26c"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "QUOTE",
+      "bodyDigest": "1e3e3543c07156a57538ede7ea2257de5d6d8c27ccc7daca830be2b711ad95e8"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "QUOTE",
+      "bodyDigest": "5edbdfea50190743793f3c5c0daf4338e18a5821063a40bc2dcc8c2708048ea7"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "FXTRANSFER",
+      "bodyDigest": "b324fade73804667622e52941218a5de7395029458af2cac6cda9227142b9d0f"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "FXTRANSFER",
+      "bodyDigest": "fbc8f67bc3f65ed69aa1b8c432961f449a0d299521b0ad2449c7e442bd42423a"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "TRANSFER",
+      "bodyDigest": "12f6554cfd269e0b1839fbb2a0ad9155891f9851b235ab224f53bfab32bc24ee"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "skipped",
+      "reason": "egress"
+    },
+    {
+      "outcome": "forwarded",
+      "eventType": "TRANSFER",
+      "bodyDigest": "b1d5a2fcd7aba74af9dc032a8dfe7a0240270086188faa93715ebada402825ab"
+    }
+  ]
+}

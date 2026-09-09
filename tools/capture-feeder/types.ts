@@ -56,4 +56,20 @@ export interface CliOptions {
   resignIndices: number[];
   tamperBodyIndices: number[];
   loop: boolean;
+  /**
+   * Target records-per-second (`--tps`). Phase 7's load test (plan.md §10)
+   * measures against 25 TPS sustained and 125 TPS peak, neither of which
+   * `--speed burst` (as fast as possible) or `--speed real` (the capture's
+   * own inter-record gaps, spanning ~58h for the 500-record export) can
+   * express. Mutually exclusive with `--speed real`/`Nx`: both set the rate.
+   */
+  tps?: number;
+  /**
+   * Suppress the per-record line. At 125 TPS for five minutes that line is
+   * ~37,500 writes to stdout, enough to throttle the producer being measured
+   * and so distort the very number the run exists to establish. Implied by
+   * `--tps`. Optional so existing `CliOptions` literals (e.g.
+   * `tools/golden/run-golden.ts`) stay valid; absent reads as "not quiet".
+   */
+  quiet?: boolean;
 }
