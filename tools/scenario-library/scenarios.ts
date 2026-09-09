@@ -18,6 +18,45 @@
 
 export type ScenarioCategory = 'feeder' | 'stub-fault' | 'infra';
 
+/**
+ * What "passes" means for a scenario — the thing the library did not define
+ * until Phase 7's exit criterion required it ("every scenario in the Phase 1
+ * library **passes**, unattended, in CI, from a cold start"). Before this,
+ * `npm run scenario -- <name>` only ever *set up* a condition and returned 0
+ * whatever happened, so no scenario could pass or fail in any checkable
+ * sense.
+ *
+ * Expectations are stated as **floors, not exact equalities**, except for
+ * `accountsForAll`. Exact per-reason counts would pin this suite to one
+ * capture's contents and turn any fixture refresh into a wall of false
+ * failures; the floors pin the *behaviour* each scenario exists to prove.
+ * `accountsForAll` is the exception because it is the one genuinely exact
+ * property and the most valuable single assertion here: every record fed
+ * lands in exactly one counted bucket, which is what catches a record
+ * silently ceasing to be processed - the failure class that hurt the POC
+ * twice (environment-simulation.md §3.3).
+ */
+export interface ScenarioExpectation {
+  /**
+   * Every fed record must land in exactly one counted bucket (forwarded +
+   * skipped + rejected). Default true. The denominator is taken from the
+   * feeder's own "Fed N record(s)" line rather than a constant here:
+   * `--drop` makes the count depend on the capture's contents, and a
+   * hardcoded number would silently become wrong the day a fixture changes.
+   */
+  accountsForAll?: boolean;
+  /** Minimum `mla_skipped_total{reason}` deltas. */
+  minSkipped?: Record<string, number>;
+  /** Minimum `mla_rejected_total{reason}` deltas. */
+  minRejected?: Record<string, number>;
+  /** Minimum `mla_alerts_total{type}` deltas. */
+  minAlerts?: Record<string, number>;
+  /** Minimum `mla_ppa_delivery_outcomes_total{outcome}` deltas. */
+  minOutcomes?: Record<string, number>;
+  /** Minimum envelopes ppa-stub must hold at the end of the scenario. */
+  minDelivered?: number;
+}
+
 export interface Scenario {
   name: string;
   category: ScenarioCategory;
@@ -31,6 +70,10 @@ export interface Scenario {
   stubControl?: Record<string, unknown>;
   /** What to do for a scenario this tool cannot fully execute today. */
   note?: string;
+  /** The pass condition. Absent means the scenario is orchestrated by `run-all.ts` with its own bespoke assertion (the infra three). */
+  expect?: ScenarioExpectation;
+  /** Fault to clear after the scenario, so a parked record can recover and the next scenario starts clean. `stub-fault` only. */
+  clearFaultAfterFeed?: boolean;
 }
 
 const FIXTURE_01 = '__tests__/fixtures/DRPP_Kafka_E2E_Pack/01_MWK_to_ZMW_PRIMARY/raw_messages.json';
@@ -47,6 +90,7 @@ export const scenarios: Scenario[] = [
     exercises: 'Baseline: canonical selection and classification against a clean transaction (D1, D2).',
     runnableNow: true,
     feederArgs: ['--file', FIXTURE_01],
+    expect: {},
   },
   {
     name: 'partition-split',
@@ -56,6 +100,7 @@ export const scenarios: Scenario[] = [
     exercises: 'Out-of-order cross-partition arrival (core-knowledge.md §2.6; US-MLA-01 ordering assumptions).',
     runnableNow: true,
     feederArgs: ['--file', FIXTURE_SPLIT, '--delay-partition', '10=3000ms'],
+    expect: {},
   },
   {
     name: 'transfer-rejection',
@@ -64,6 +109,7 @@ export const scenarios: Scenario[] = [
     exercises: 'The D1 payload shape-check for prepareTransfer.',
     runnableNow: true,
     feederArgs: ['--file', FIXTURE_TRANSFER_REJ],
+    expect: {},
   },
   {
     name: 'fxquote-rejection',
@@ -72,6 +118,7 @@ export const scenarios: Scenario[] = [
     exercises: 'The FX-quote rejection detection default from rejected-events.md §6 Q1.',
     runnableNow: true,
     feederArgs: ['--file', FIXTURE_FXQ_REJ],
+    expect: { minSkipped: { 'fx-quote-rejected': 19 } },
   },
   {
     name: 'duplicate-record',
@@ -80,6 +127,7 @@ export const scenarios: Scenario[] = [
     exercises: 'At-least-once delivery / idempotent handling (US-MLA-07; engineering-rules.md §10.2).',
     runnableNow: true,
     feederArgs: ['--file', FIXTURE_SLICE, '--duplicate', '10'],
+    expect: {},
   },
   {
     name: 'dropped-record',
@@ -88,6 +136,7 @@ export const scenarios: Scenario[] = [
     exercises: 'The missing-event path - a leg that never arrives.',
     runnableNow: true,
     feederArgs: ['--file', FIXTURE_SLICE, '--drop', 'putQuotesByID'],
+    expect: {},
   },
   {
     name: 'corrupt-record',
@@ -96,6 +145,7 @@ export const scenarios: Scenario[] = [
     exercises: 'The unreadable-record path: log, alert, advance the offset, never retried (plan.md §5).',
     runnableNow: true,
     feederArgs: ['--file', FIXTURE_SLICE, '--corrupt', '0'],
+    expect: { minSkipped: { unreadable: 1 } },
   },
   {
     name: 'missing-signature',
@@ -104,6 +154,7 @@ export const scenarios: Scenario[] = [
     exercises: 'The US-MLA-05 missing/invalid-signature security-alert path.',
     runnableNow: true,
     feederArgs: ['--file', FIXTURE_SLICE, '--strip-signature', '15'],
+    expect: { minRejected: { 'missing-signature': 1 }, minAlerts: { signature: 1 } },
   },
   {
     name: 'ppa-503',
@@ -112,6 +163,9 @@ export const scenarios: Scenario[] = [
     exercises: 'Back-pressure: offset does not advance, redelivery on recovery (plan.md §8).',
     runnableNow: true,
     stubControl: { mode: '503' },
+    expect: { minOutcomes: { 'server-error': 1 } },
+    clearFaultAfterFeed: true,
+    feederArgs: ['--file', FIXTURE_01, '--resign', '0-19'],
   },
   {
     name: 'ppa-4xx',
@@ -120,6 +174,9 @@ export const scenarios: Scenario[] = [
     exercises: 'Permanent failure: log full envelope, alert, advance - never retried (plan.md §8).',
     runnableNow: true,
     stubControl: { mode: '4xx' },
+    expect: { minOutcomes: { 'client-error': 1 }, minAlerts: { rejection: 1 } },
+    clearFaultAfterFeed: true,
+    feederArgs: ['--file', FIXTURE_01, '--resign', '0-19'],
   },
   {
     name: 'ppa-timeout',
@@ -128,6 +185,9 @@ export const scenarios: Scenario[] = [
     exercises: 'Per-call timeout, configured independently of the retry budget (plan.md §8).',
     runnableNow: true,
     stubControl: { mode: 'timeout' },
+    expect: { minOutcomes: { timeout: 1 } },
+    clearFaultAfterFeed: true,
+    feederArgs: ['--file', FIXTURE_01, '--resign', '0-19'],
   },
   {
     name: 'ppa-flaky',
@@ -136,6 +196,9 @@ export const scenarios: Scenario[] = [
     exercises: 'Retry with genuinely random jitter; retry-exhaustion accumulation toward the breaker threshold N (plan.md §8).',
     runnableNow: true,
     stubControl: { mode: 'flaky' },
+    expect: { minOutcomes: { 'server-error': 1 } },
+    clearFaultAfterFeed: true,
+    feederArgs: ['--file', FIXTURE_01, '--resign', '0-19'],
   },
   {
     name: 'broker-restart',

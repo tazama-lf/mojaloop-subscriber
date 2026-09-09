@@ -35,7 +35,7 @@ export interface Snapshot {
 }
 
 /** Sums every sample of one metric family, ignoring labels. */
-function sumFamily(text: string, metric: string): number {
+export function sumFamily(text: string, metric: string): number {
   const pattern = new RegExp(`^${metric}(?:\\{[^}]*\\})?\\s+(\\S+)$`, 'gm');
   let total = 0;
   for (const match of text.matchAll(pattern)) {
@@ -45,8 +45,8 @@ function sumFamily(text: string, metric: string): number {
   return total;
 }
 
-/** Sums one metric family grouped by a single label's value - e.g. `outcome` on the delivery counter. */
-function sumByLabel(text: string, metric: string, label: string): Record<string, number> {
+/** Sums one metric family grouped by a single label's value - e.g. `outcome` on the delivery counter. Exported so the scenario runner asserts per-reason deltas against the same parser this module already uses, rather than a second, divergent one. */
+export function sumByLabel(text: string, metric: string, label: string): Record<string, number> {
   const pattern = new RegExp(`^${metric}\\{([^}]*)\\}\\s+(\\S+)$`, 'gm');
   const result: Record<string, number> = {};
   for (const match of text.matchAll(pattern)) {

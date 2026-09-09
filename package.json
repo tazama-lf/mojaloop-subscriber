@@ -31,7 +31,8 @@
     "golden:ingestion": "ts-node --project tools/tsconfig.json -r dotenv/config tools/golden/run-ingestion-golden.ts",
     "golden:ingestion:record": "ts-node --project tools/tsconfig.json -r dotenv/config tools/golden/run-ingestion-golden.ts --record",
     "golden:ingestion:all": "ts-node --project tools/tsconfig.json -r dotenv/config tools/golden/run-ingestion-golden.ts --all",
-    "loadtest": "ts-node --project tools/tsconfig.json -r dotenv/config tools/load-test/run.ts"
+    "loadtest": "ts-node --project tools/tsconfig.json -r dotenv/config tools/load-test/run.ts",
+    "scenario:all": "ts-node --project tools/tsconfig.json -r dotenv/config tools/scenario-library/run-all.ts"
   },
   "author": "Paysys Labs",
   "license": "Apache-2.0",
