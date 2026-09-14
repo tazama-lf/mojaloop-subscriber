@@ -3,19 +3,7 @@ import { Counter, Gauge, Histogram, Registry, collectDefaultMetrics } from 'prom
 import type { Metrics } from '../interfaces/metrics.interface';
 
 /**
- * The only module in this codebase that imports `prom-client` - the same
- * discipline `logger.client.ts` already applies to `pino` and
- * `ppa.client.ts`/`public-key-store.client.ts` apply to `node:fs`/`node:tls`
- * (engineering-rules.md §2.1). Every named metric is registered once, here,
- * at construction; `Metrics`'s own methods (`../interfaces/metrics.interface.ts`)
- * are the only way any other file touches one.
- *
- * **Buckets for `mla_ack_latency_ms` are chosen around the 200ms p95 budget**
- * (US-PERF-01) - dense below and around 200ms so a p95 breach is visible in
- * a specific bucket rather than lost in a coarse one, with a long tail
- * (up to 30s, plus `prom-client`'s own default `+Inf`) so a genuinely
- * parked-then-recovered record's own multi-second-or-longer ack latency is
- * still recorded, not clipped.
+ * The only module in this codebase that imports `prom-client`
  */
 const ACK_LATENCY_BUCKETS_MS = [10, 25, 50, 75, 100, 150, 200, 300, 500, 1000, 2000, 5000, 10000, 30000];
 
@@ -39,9 +27,7 @@ export class PromClientMetrics implements Metrics {
     this.registry = new Registry();
     this.registry.setDefaultLabels({ service: functionName });
     // Standard process/event-loop metrics (CPU, RSS, event-loop lag) -
-    // useful on any Prometheus-scraped Node service, not specific to this
-    // pipeline's own domain, so registered here rather than named in
-    // `Metrics`'s own interface.
+    // useful on any Prometheus-scraped Node service
     collectDefaultMetrics({ register: this.registry, prefix: METRIC_PREFIX });
 
     this.skipped = new Counter({

@@ -6,33 +6,11 @@ import type { Metrics } from '../interfaces/metrics.interface';
 
 /**
  * The only module in this codebase that ever calls `fetch` for an alert
- * webhook - the same one-adapter-per-external-dependency discipline
- * `logger.client.ts` applies to `pino` and `metrics.client.ts` applies to
- * `prom-client`.
+ * webhook 
  *
- * **Two sinks, both real, neither a guess at R-37's still-open answer**
- * (`plan.md` §9's own Blocked note):
- *
- * - **The metrics-based sink, always active.** Every `raise*` call
- *   increments `mla_alerts_total{type,severity}` (`Metrics.incrementAlert`)
- *   before anything else - this alone is a complete alert path for a
- *   Prometheus/Alertmanager stack (IDD §10, CCH-owned): an alert *rule*
- *   evaluated against this counter (e.g. `increase(mla_alerts_total{type="signature"}[5m]) > 0`)
- *   is the standard way Prometheus alerting works, and needs no destination
- *   decided in this codebase to exist. Grouping/deduplication of a
- *   frequently-firing condition (a sustained PII outage, say) is
- *   Alertmanager's own job once wired, not something duplicated here.
- * - **The webhook sink, active only when `config.webhookUrl` is set.** A
- *   second, optional, direct-notification path for a concrete destination
- *   decided ahead of Alertmanager rules being authored - genuinely
- *   configurable (N6), not hardcoded to any one destination.
- *
- * **Webhook delivery is fire-and-forget and never throws into the caller.**
+ * Webhook delivery is fire-and-forget and never throws into the caller.
  * An alert about a downstream outage must never itself become a reason the
- * pipeline stalls - the same posture `fastify.client.ts`'s own `/metrics`
- * route takes toward a rendering failure. A delivery failure is logged at
- * `warn`, once, and dropped; it is not retried, queued, or fed back into
- * the alert it was reporting.
+ * pipeline stalls 
  */
 export class WebhookAlertClient implements Alert {
   constructor(
@@ -71,10 +49,7 @@ export class WebhookAlertClient implements Alert {
    * inline on the pipeline's own hot path (a signature check, a breaker
    * transition); blocking it on an outbound HTTP call to a destination this
    * codebase does not control would make the alert mechanism itself a new
-   * failure mode. `AbortController` bounds how long the fetch is allowed to
-   * hang; `.catch` is what stops a rejected promise from becoming an
-   * `unhandledRejection` (`index.ts`'s own process-level handler for that
-   * exists for a different class of bug, not this expected case).
+   * failure mode. 
    */
   private deliverToWebhook(type: string, severity: AlertSeverity, message: string, context: LogContext): void {
     const { webhookUrl, webhookTimeoutMs } = this.config;
