@@ -87,4 +87,24 @@ describe('FilePublicKeyStoreClient (US-MLA-05: "configurable... does not require
     store = new FilePublicKeyStoreClient(dir, buildLogger());
     expect(() => store?.close()).not.toThrow();
   });
+
+  describe('isLoaded (qa-review-findings.md F-01, composition-root readiness only - not part of the PublicKeyStore port)', () => {
+    it('reports true once the directory loads successfully, even with zero keys in it', () => {
+      store = new FilePublicKeyStoreClient(dir, buildLogger());
+      expect(store.isLoaded()).toBe(true);
+    });
+
+    it('reports false when the directory does not exist - the same outage getKey already reports as unavailable', () => {
+      store = new FilePublicKeyStoreClient(path.join(dir, 'does-not-exist'), buildLogger());
+      expect(store.isLoaded()).toBe(false);
+    });
+
+    it('stays true across a content-only reload (adding a key) - only a reload failure ever flips it, not a reload at all', async () => {
+      store = new FilePublicKeyStoreClient(dir, buildLogger());
+      writeFileSync(path.join(dir, 'late-dfsp.pem'), '-----BEGIN PUBLIC KEY-----\nlate\n-----END PUBLIC KEY-----\n');
+
+      await waitFor(() => store?.getKey('late-dfsp').outcome === 'found');
+      expect(store.isLoaded()).toBe(true);
+    });
+  });
 });

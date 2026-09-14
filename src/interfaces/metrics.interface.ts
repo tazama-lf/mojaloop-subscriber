@@ -13,12 +13,16 @@ export interface Metrics {
   incrementRejection: (reason: string) => void;
   /** One occurrence per `pii-secret-unavailable` result - a count of attempts, not only terminal failures. */
   incrementTokenizationFailure: () => void;
+  /** One occurrence per `key-source-unavailable` result - a count of attempts, not only terminal failures (qa-review-findings.md F-01, mirroring `incrementTokenizationFailure`'s own cadence). */
+  incrementKeyStoreUnavailable: () => void;
   /** A schema-valid envelope actually forwarded to PPA and durably delivered (HTTP 200) - the pipeline's own throughput signal. */
   incrementForwarded: (eventType: string) => void;
   /** Every `PpaClient.deliver` call's own outcome - one increment per HTTP round trip, including retries, not one per record. */
   incrementDeliveryOutcome: (outcome: string) => void;
   /** The PII secret's own process-wide breaker - one gauge, no labels, `true` while tripped. */
   setPiiBreakerState: (open: boolean) => void;
+  /** The DFSP public-key store's own process-wide breaker (qa-review-findings.md F-01) - same shape as `setPiiBreakerState`, a genuinely independent domain. */
+  setJwsBreakerState: (open: boolean) => void;
   /** PPA's own per-partition breaker - one series per partition, not a single flattened boolean. */
   setPpaBreakerState: (partition: number, open: boolean) => void;
   /** Current pause state of one partition. */

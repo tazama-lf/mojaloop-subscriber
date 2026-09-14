@@ -39,6 +39,10 @@ export class WebhookAlertClient implements Alert {
     this.raise('tokenization-failure', 'informational', message, context);
   }
 
+  raiseKeyStoreUnavailableAlert(message: string, context: LogContext): void {
+    this.raise('keystore-unavailable', 'informational', message, context);
+  }
+
   private raise(type: string, severity: AlertSeverity, message: string, context: LogContext): void {
     this.metrics.incrementAlert(type, severity);
     this.deliverToWebhook(type, severity, message, context);

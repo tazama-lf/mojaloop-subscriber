@@ -68,18 +68,20 @@ const logIngestionSkip = (outcome: SkippedOutcome, at: string, correlationId: st
 };
 
 /**
- * Phase 3/4's own four remaining reasons. `pii-secret-unavailable` is
- * deliberately not an explicit case here - `createIngestionHandler`'s
- * retry/park/breaker path always intercepts that reason before any outcome
- * reaches this dispatcher, so it's structurally unreachable through this
- * call graph.
+ * Phase 3/4's own remaining reasons. `pii-secret-unavailable` and
+ * `key-source-unavailable` are both deliberately not explicit cases here -
+ * `createIngestionHandler`'s retry/park/breaker path always intercepts both
+ * reasons before any outcome reaches this dispatcher (qa-review-findings.md
+ * F-01 brought the key-store outage in line with the PII secret's own,
+ * already-established handling), so both are structurally unreachable
+ * through this call graph.
  *
  * `eventType` *is* known for every reason handled here, unlike
  * `logIngestionSkip` above - classification already succeeded by the time
  * any of these fire.
  *
- * Every reason increments `mla_rejected_total{reason}` - all five are
- * permanent, offset-advancing rejections.
+ * Every reason increments `mla_rejected_total{reason}` - all are permanent,
+ * offset-advancing rejections.
  */
 const logEnvelopeSkip = (outcome: SkippedOutcome, at: string, correlationId: string, deps: LogDeps): void => {
   const { logger, metrics, alert } = deps;
@@ -90,7 +92,8 @@ const logEnvelopeSkip = (outcome: SkippedOutcome, at: string, correlationId: str
     // "Logged as a security event, alert raised" - `SECURITY` marks the log
     // line so it's greppable/routable distinctly from an ordinary error.
     // Same shape whether the header is missing or the signature itself is
-    // invalid - only a key-source outage (below) is distinguished from this.
+    // invalid - a key-source outage is never a security event at all (it
+    // never reaches this dispatcher any more, see the module comment above).
     case 'missing-signature':
       logger.error(`SECURITY: missing FSPIOP-Signature at ${at}`, undefined, jwsContext);
       alert.raiseSecurityAlert(`SECURITY: missing FSPIOP-Signature at ${at}`, jwsContext);
@@ -98,12 +101,6 @@ const logEnvelopeSkip = (outcome: SkippedOutcome, at: string, correlationId: str
     case 'invalid-signature':
       logger.error(`SECURITY: invalid FSPIOP-Signature at ${at}: ${outcome.detail}`, undefined, jwsContext);
       alert.raiseSecurityAlert(`SECURITY: invalid FSPIOP-Signature at ${at}: ${outcome.detail}`, jwsContext);
-      return;
-    case 'key-source-unavailable':
-      // Deliberately NOT a security event: an infrastructure fault, not
-      // evidence of a forged or tampered event. Conflating the two would let
-      // an outage silently manifest as "every event has an invalid signature."
-      logger.error(`Public-key store unavailable at ${at}: ${outcome.detail}`, undefined, jwsContext);
       return;
     case 'incomplete-envelope':
       logger.error(`Incomplete envelope at ${at}: ${outcome.detail}`, undefined, base);

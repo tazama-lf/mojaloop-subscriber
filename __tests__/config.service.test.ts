@@ -84,6 +84,16 @@ describe('loadConfiguration', () => {
       });
     });
 
+    it("defaults JWS's own numeric retry/breaker fields to mirror PII's, once the security-relevant fields (F-03) are supplied (qa-review-findings.md F-01)", () => {
+      expect(loadConfiguration(minimalSecurityConfig).jws).toEqual({
+        publicKeyDir: 'tools/dfsp-keys/store',
+        maxRetries: 3,
+        retryBaseMs: 1000,
+        circuitBreakerThreshold: 5,
+        reprobeIntervalMs: 10_000,
+      });
+    });
+
     it('reads from process.env when no environment is supplied', () => {
       const original = { ...process.env };
       Object.assign(process.env, minimalSecurityConfig, { FUNCTION_NAME: 'from-process-env' });
@@ -133,6 +143,10 @@ describe('loadConfiguration', () => {
         PPA_CLIENT_KEY_PATH: '/mnt/ppa-mtls/client.key',
         PPA_CA_CERT_PATH: '/mnt/ppa-mtls/ca.crt',
         JWS_PUBLIC_KEY_DIR: '/mnt/dfsp-keys',
+        JWS_MAX_RETRIES: '6',
+        JWS_RETRY_BASE_MS: '750',
+        JWS_CIRCUIT_BREAKER_THRESHOLD: '9',
+        JWS_REPROBE_INTERVAL_MS: '45000',
         PII_SECRET_PATH: '/mnt/secrets/pii.key',
         PII_MAX_RETRIES: '4',
         PII_RETRY_BASE_MS: '500',
@@ -160,6 +174,10 @@ describe('loadConfiguration', () => {
       expect(config.ppa.clientKeyPath).toBe('/mnt/ppa-mtls/client.key');
       expect(config.ppa.caCertPath).toBe('/mnt/ppa-mtls/ca.crt');
       expect(config.jws.publicKeyDir).toBe('/mnt/dfsp-keys');
+      expect(config.jws.maxRetries).toBe(6);
+      expect(config.jws.retryBaseMs).toBe(750);
+      expect(config.jws.circuitBreakerThreshold).toBe(9);
+      expect(config.jws.reprobeIntervalMs).toBe(45_000);
       expect(config.pii.secretPath).toBe('/mnt/secrets/pii.key');
       expect(config.pii.maxRetries).toBe(4);
       expect(config.pii.retryBaseMs).toBe(500);

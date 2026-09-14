@@ -23,6 +23,11 @@ const DEFAULT_PII_MAX_RETRIES = 3;
 const DEFAULT_PII_RETRY_BASE_MS = 1000;
 const DEFAULT_PII_CIRCUIT_BREAKER_THRESHOLD = 5;
 const DEFAULT_PII_REPROBE_INTERVAL_MS = 10_000;
+/** Mirrors the PII defaults above - the key store is a second, independent local-dependency-outage domain (qa-review-findings.md F-01). */
+const DEFAULT_JWS_MAX_RETRIES = 3;
+const DEFAULT_JWS_RETRY_BASE_MS = 1000;
+const DEFAULT_JWS_CIRCUIT_BREAKER_THRESHOLD = 5;
+const DEFAULT_JWS_REPROBE_INTERVAL_MS = 10_000;
 /** Frequent enough for a useful lag signal, infrequent enough not to hammer the broker's admin API. */
 const DEFAULT_KAFKA_LAG_POLL_INTERVAL_MS = 10_000;
 /** Short, since a slow/unreachable alert destination must never hold up the pipeline it's reporting on - delivery itself is fire-and-forget regardless. */
@@ -137,9 +142,19 @@ const loadPpa = (env: Environment): Configuration['ppa'] => ({
   caCertPath: readRequiredString(env, 'PPA_CA_CERT_PATH'),
 });
 
-/** No default (qa-review-findings.md F-03) - a missing value must not silently fall back to this repo's own local-harness key directory. */
+/**
+ * `publicKeyDir` has no default (qa-review-findings.md F-03) - a missing
+ * value must not silently fall back to this repo's own local-harness key
+ * directory. The retry/breaker fields are F-01's own config - see
+ * `JwsConfig`'s own comment for why these are independent of `loadPii`'s
+ * fields above despite mirroring their defaults.
+ */
 const loadJws = (env: Environment): Configuration['jws'] => ({
   publicKeyDir: readRequiredString(env, 'JWS_PUBLIC_KEY_DIR'),
+  maxRetries: readNumber(env, 'JWS_MAX_RETRIES', DEFAULT_JWS_MAX_RETRIES),
+  retryBaseMs: readNumber(env, 'JWS_RETRY_BASE_MS', DEFAULT_JWS_RETRY_BASE_MS),
+  circuitBreakerThreshold: readNumber(env, 'JWS_CIRCUIT_BREAKER_THRESHOLD', DEFAULT_JWS_CIRCUIT_BREAKER_THRESHOLD),
+  reprobeIntervalMs: readNumber(env, 'JWS_REPROBE_INTERVAL_MS', DEFAULT_JWS_REPROBE_INTERVAL_MS),
 });
 
 /** No default (qa-review-findings.md F-03) - a missing value must not silently fall back to this repo's own local-harness secret. */

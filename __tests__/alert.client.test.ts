@@ -17,9 +17,11 @@ const buildMetrics = (): jest.Mocked<Metrics> => ({
   incrementSkip: jest.fn(),
   incrementRejection: jest.fn(),
   incrementTokenizationFailure: jest.fn(),
+  incrementKeyStoreUnavailable: jest.fn(),
   incrementForwarded: jest.fn(),
   incrementDeliveryOutcome: jest.fn(),
   setPiiBreakerState: jest.fn(),
+  setJwsBreakerState: jest.fn(),
   setPpaBreakerState: jest.fn(),
   setPartitionPaused: jest.fn(),
   setConsumerLag: jest.fn(),
@@ -39,6 +41,7 @@ describe('WebhookAlertClient - the metrics-based sink (always active)', () => {
     ['raiseRetryExhaustionAlert', 'retry-exhaustion', 'informational'],
     ['raiseBreakerTripAlert', 'breaker-trip', 'failure'],
     ['raiseTokenizationFailureAlert', 'tokenization-failure', 'informational'],
+    ['raiseKeyStoreUnavailableAlert', 'keystore-unavailable', 'informational'],
   ] as const)('%s increments mla_alerts_total{type="%s",severity="%s"} via Metrics.incrementAlert', (method, type, severity) => {
     const metrics = buildMetrics();
     const alert = new WebhookAlertClient({ webhookTimeoutMs: 3000 }, metrics, buildLogger());

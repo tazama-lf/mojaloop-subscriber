@@ -66,6 +66,17 @@ describe('PromClientMetrics', () => {
     expect(snapshot).toMatch(/mla_tokenization_failures_total\{[^}]*\}\s+2/);
   });
 
+  it('increments mla_keystore_unavailable_total with no labels (qa-review-findings.md F-01)', async () => {
+    const metrics = new PromClientMetrics(FUNCTION_NAME);
+
+    metrics.incrementKeyStoreUnavailable();
+    metrics.incrementKeyStoreUnavailable();
+    metrics.incrementKeyStoreUnavailable();
+
+    const snapshot = await metrics.render();
+    expect(snapshot).toMatch(/mla_keystore_unavailable_total\{[^}]*\}\s+3/);
+  });
+
   it('increments mla_ppa_delivery_outcomes_total by outcome', async () => {
     const metrics = new PromClientMetrics(FUNCTION_NAME);
 
@@ -87,6 +98,19 @@ describe('PromClientMetrics', () => {
     metrics.setPiiBreakerState(false);
     snapshot = await metrics.render();
     expect(snapshot).toMatch(/mla_pii_breaker_state\{[^}]*\}\s+0/);
+  });
+
+  it('sets mla_jws_breaker_state as a single, unlabelled 0/1 gauge, independent of mla_pii_breaker_state (qa-review-findings.md F-01)', async () => {
+    const metrics = new PromClientMetrics(FUNCTION_NAME);
+
+    metrics.setJwsBreakerState(true);
+    let snapshot = await metrics.render();
+    expect(snapshot).toMatch(/mla_jws_breaker_state\{[^}]*\}\s+1/);
+    expect(snapshot).toMatch(/mla_pii_breaker_state\{[^}]*\}\s+0/);
+
+    metrics.setJwsBreakerState(false);
+    snapshot = await metrics.render();
+    expect(snapshot).toMatch(/mla_jws_breaker_state\{[^}]*\}\s+0/);
   });
 
   it('sets mla_ppa_breaker_state per partition - a genuinely different shape from the PII gauge above', async () => {

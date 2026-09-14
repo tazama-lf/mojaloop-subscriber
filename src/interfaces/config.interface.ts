@@ -39,9 +39,23 @@ export interface PpaConfig {
 /**
  * A directory of `<dfspId>.pem` files, watched for changes so adding a key
  * never requires a restart (`public-key-store.client.ts`).
+ *
+ * The four retry/breaker fields below treat a key-store outage as transient
+ * (retry, park, feed a breaker) rather than a permanent per-event rejection
+ * (qa-review-findings.md F-01) - the same local-dependency-outage shape
+ * `PiiConfig`'s own four fields already give the PII secret, configured
+ * independently (N6) even though the shipped defaults mirror them.
  */
 export interface JwsConfig {
   publicKeyDir: string;
+  /** Retries after the initial attempt before an event is parked. Mirrors `PiiConfig.maxRetries`'s own default (3). */
+  maxRetries: number;
+  /** Base backoff in ms for the exponential 1x/2x/4x sequence, before jitter. Mirrors `PiiConfig.retryBaseMs`'s own default (1000). */
+  retryBaseMs: number;
+  /** Consecutive failures before the breaker trips - scoped process-wide, like the PII breaker, unlike PPA's per-partition one. */
+  circuitBreakerThreshold: number;
+  /** How often a parked event is reprobed once the initial retry burst is exhausted. */
+  reprobeIntervalMs: number;
 }
 
 /**

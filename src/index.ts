@@ -16,7 +16,12 @@ import type { Logger } from './interfaces/logger.interface';
 import type { Metrics } from './interfaces/metrics.interface';
 import type { PpaClient } from './interfaces/ppa.interface';
 import { loadConfiguration } from './services/config.service';
-import { createHealthProvider, resolveKafkaReadiness, resolvePiiSecretReadiness } from './services/health.service';
+import {
+  createHealthProvider,
+  resolveJwsKeyStoreReadiness,
+  resolveKafkaReadiness,
+  resolvePiiSecretReadiness,
+} from './services/health.service';
 import { CircuitBreaker } from './services/circuit-breaker.service';
 import { createIngestionHandler } from './services/ingestion-consumer.service';
 import { PpaCircuitBreaker } from './services/ppa-circuit-breaker.service';
@@ -45,6 +50,7 @@ interface Service {
   server: FastifyInstance;
   kafka?: KafkaConnection;
   keyStore: FilePublicKeyStoreClient;
+  jwsBreaker: CircuitBreaker;
   secretStore: FilePiiSecretClient;
   piiBreaker: CircuitBreaker;
   ppaClient: PpaClient;
@@ -54,11 +60,16 @@ interface Service {
 const build = (): Service => {
   const config = loadConfiguration();
   const logger = new LoggerService(config.functionName, config.logLevel, config.logPretty);
- 
+
   const metrics = new PromClientMetrics(config.functionName);
   const alert = new WebhookAlertClient(config.alert, metrics, logger);
   const kafka = config.kafka.enabled ? new KafkaClient(config.kafka, logger, metrics) : undefined;
   const keyStore = new FilePublicKeyStoreClient(config.jws.publicKeyDir, logger);
+  // qa-review-findings.md F-01: one breaker, built once here and injected -
+  // same composition-root discipline as `piiBreaker` below. Process-wide,
+  // not per-partition, for the same reason the PII breaker is (a single
+  // in-process resource every partition's JWS check reads identically).
+  const jwsBreaker = new CircuitBreaker(config.jws.circuitBreakerThreshold);
   const secretStore = new FilePiiSecretClient(config.pii.secretPath, logger);
   const piiBreaker = new CircuitBreaker(config.pii.circuitBreakerThreshold);
   const ppaClient = new HttpsPpaClient(config.ppa, logger);
@@ -68,6 +79,7 @@ const build = (): Service => {
     config.functionName,
     () => resolveKafkaReadiness(config.kafka.enabled, kafka?.isConnected() ?? false),
     () => resolvePiiSecretReadiness(secretStore.getSecret().outcome === 'available'),
+    () => resolveJwsKeyStoreReadiness(keyStore.isLoaded()),
   );
 
   return {
@@ -78,6 +90,7 @@ const build = (): Service => {
     server: createHttpServer(health, metrics),
     kafka,
     keyStore,
+    jwsBreaker,
     secretStore,
     piiBreaker,
     ppaClient,
@@ -107,8 +120,10 @@ const connectKafka = async (service: Service): Promise<void> => {
         alert: service.alert,
         keyStore: service.keyStore,
         secretStore: service.secretStore,
+        jwsRetry: service.config.jws,
+        jwsBreaker: service.jwsBreaker,
         piiRetry: service.config.pii,
-        breaker: service.piiBreaker,
+        piiBreaker: service.piiBreaker,
         ppaClient: service.ppaClient,
         ppaRetry: service.config.ppa,
         ppaBreaker: service.ppaBreaker,

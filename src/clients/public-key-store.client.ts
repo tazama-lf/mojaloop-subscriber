@@ -58,7 +58,12 @@ export class FilePublicKeyStoreClient implements PublicKeyStore {
     const publicKeyPem = this.keys.get(dfspId);
     return publicKeyPem === undefined ? { outcome: 'not-found' } : { outcome: 'found', publicKeyPem };
   }
-  
+
+  /** Not part of the `PublicKeyStore` port - a composition-root-only readiness query (qa-review-findings.md F-01), the same status `close()` above already has: `services/jws-verification.service.ts` never needs to know whether the store is loaded, only whether one specific DFSP's key is available (`getKey`). */
+  isLoaded(): boolean {
+    return this.loadError === undefined;
+  }
+
   close(): void {
     this.watcher?.close();
   }

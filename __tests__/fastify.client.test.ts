@@ -21,9 +21,11 @@ const buildMetrics = (snapshot = ''): jest.Mocked<Metrics> => ({
   incrementSkip: jest.fn(),
   incrementRejection: jest.fn(),
   incrementTokenizationFailure: jest.fn(),
+  incrementKeyStoreUnavailable: jest.fn(),
   incrementForwarded: jest.fn(),
   incrementDeliveryOutcome: jest.fn(),
   setPiiBreakerState: jest.fn(),
+  setJwsBreakerState: jest.fn(),
   setPpaBreakerState: jest.fn(),
   setPartitionPaused: jest.fn(),
   setConsumerLag: jest.fn(),
@@ -40,7 +42,10 @@ describe('health endpoints', () => {
   });
 
   it('serves liveness as 200 regardless of consumer state', async () => {
-    server = createHttpServer(providerReporting({ status: 'DOWN', service: 'cch-mla', kafka: 'DOWN', piiSecret: 'UP' }), buildMetrics());
+    server = createHttpServer(
+      providerReporting({ status: 'DOWN', service: 'cch-mla', kafka: 'DOWN', piiSecret: 'UP', jwsKeyStore: 'UP' }),
+      buildMetrics(),
+    );
 
     const response = await server.inject({ method: 'GET', url: '/health/live' });
 
@@ -49,7 +54,7 @@ describe('health endpoints', () => {
   });
 
   it('serves readiness as 200 when the report is UP', async () => {
-    const report: ReadinessReport = { status: 'UP', service: 'cch-mla', kafka: 'DISABLED', piiSecret: 'UP' };
+    const report: ReadinessReport = { status: 'UP', service: 'cch-mla', kafka: 'DISABLED', piiSecret: 'UP', jwsKeyStore: 'UP' };
     server = createHttpServer(providerReporting(report), buildMetrics());
 
     const response = await server.inject({ method: 'GET', url: '/health/ready' });
@@ -59,7 +64,7 @@ describe('health endpoints', () => {
   });
 
   it('serves readiness as 503 when the report is DOWN', async () => {
-    const report: ReadinessReport = { status: 'DOWN', service: 'cch-mla', kafka: 'DOWN', piiSecret: 'UP' };
+    const report: ReadinessReport = { status: 'DOWN', service: 'cch-mla', kafka: 'DOWN', piiSecret: 'UP', jwsKeyStore: 'UP' };
     server = createHttpServer(providerReporting(report), buildMetrics());
 
     const response = await server.inject({ method: 'GET', url: '/health/ready' });
@@ -69,7 +74,7 @@ describe('health endpoints', () => {
   });
 
   it('serves readiness as 503 when only the PII secret is down - kafka healthy is not enough (US-PII-02)', async () => {
-    const report: ReadinessReport = { status: 'DOWN', service: 'cch-mla', kafka: 'UP', piiSecret: 'DOWN' };
+    const report: ReadinessReport = { status: 'DOWN', service: 'cch-mla', kafka: 'UP', piiSecret: 'DOWN', jwsKeyStore: 'UP' };
     server = createHttpServer(providerReporting(report), buildMetrics());
 
     const response = await server.inject({ method: 'GET', url: '/health/ready' });
@@ -90,7 +95,7 @@ describe('/metrics endpoint', () => {
   it('serves the current snapshot verbatim, with the Prometheus text-exposition content type', async () => {
     const snapshot = '# HELP mla_forwarded_total total\n# TYPE mla_forwarded_total counter\nmla_forwarded_total{event_type="QUOTE"} 1\n';
     server = createHttpServer(
-      providerReporting({ status: 'UP', service: 'cch-mla', kafka: 'UP', piiSecret: 'UP' }),
+      providerReporting({ status: 'UP', service: 'cch-mla', kafka: 'UP', piiSecret: 'UP', jwsKeyStore: 'UP' }),
       buildMetrics(snapshot),
     );
 
@@ -104,7 +109,10 @@ describe('/metrics endpoint', () => {
   it('reports 500, not a crash, if the registry itself fails to render', async () => {
     const metrics = buildMetrics();
     metrics.render.mockRejectedValueOnce(new Error('registry corrupted'));
-    server = createHttpServer(providerReporting({ status: 'UP', service: 'cch-mla', kafka: 'UP', piiSecret: 'UP' }), metrics);
+    server = createHttpServer(
+      providerReporting({ status: 'UP', service: 'cch-mla', kafka: 'UP', piiSecret: 'UP', jwsKeyStore: 'UP' }),
+      metrics,
+    );
 
     const response = await server.inject({ method: 'GET', url: '/metrics' });
 
