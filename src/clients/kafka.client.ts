@@ -1,10 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
-import { Kafka, type Admin, type Consumer, type ConsumerConfig } from 'kafkajs';
+import { Kafka, CompressionCodecs, CompressionTypes, type Admin, type Consumer, type ConsumerConfig } from 'kafkajs';
+import { codec as lz4Codec } from 'kafka-lz4-lite';
 import type { KafkaConfig } from '../interfaces/config.interface';
 import type { ConsumedMessage, KafkaConnection, MessageHandler } from '../interfaces/kafka.interface';
 import type { Logger } from '../interfaces/logger.interface';
 import type { Metrics } from '../interfaces/metrics.interface';
 
+/**
+ * kafkajs ships no compression codecs of its own beyond GZIP - Snappy, LZ4
+ * and ZSTD are "pluggable" by design (its own README). `topic-event-audit`
+ * producers compress with LZ4 (found running this against a real Mojaloop
+ * switch's Kafka broker, not assumed - docs/deployment/local-deployment.md):
+ * with no codec registered, every fetch containing an LZ4-compressed batch
+ * throws `KafkaJSNotImplemented` and crashes the consumer outright, not just
+ * one message. Registered once, at module load, before any Kafka/Consumer
+ * instance is constructed - CompressionCodecs is a process-wide registry, so
+ * this must happen exactly once, here, not per-instance.
+ */
+CompressionCodecs[CompressionTypes.LZ4] = lz4Codec;
 
 const NEXT_OFFSET = 1n;
 const NO_COMMITTED_OFFSET = '-1';

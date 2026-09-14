@@ -8,6 +8,12 @@
 #
 # Dev/test only. Never committed (tools/ppa-stub/certs/ is gitignored) -
 # regenerate per machine with `npm run certs:generate`.
+#
+# PPA_STUB_EXTRA_SAN: optional, comma-separated extra SAN entries (e.g.
+# "DNS:ppa-stub.mla.svc.cluster.local") appended to the server cert - for
+# running ppa-stub as a real Service (a Kubernetes dry run) rather than on
+# localhost. Unset by default, so plain `npm run certs:generate` for the
+# docker-compose harness is unchanged.
 set -euo pipefail
 
 CERT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/certs"
@@ -15,17 +21,21 @@ mkdir -p "$CERT_DIR"
 cd "$CERT_DIR"
 
 DAYS=825
+SERVER_SAN="DNS:localhost, IP:127.0.0.1"
+if [ -n "${PPA_STUB_EXTRA_SAN:-}" ]; then
+  SERVER_SAN="$SERVER_SAN, $PPA_STUB_EXTRA_SAN"
+fi
 
 echo "Generating local CA..."
 openssl req -x509 -newkey rsa:2048 -nodes \
   -keyout ca.key -out ca.crt -days "$DAYS" \
   -subj "/O=cch-mla dev harness/CN=cch-mla-harness-ca" 2>/dev/null
 
-echo "Generating server cert (ppa-stub)..."
+echo "Generating server cert (ppa-stub), SAN: $SERVER_SAN ..."
 openssl req -newkey rsa:2048 -nodes -keyout server.key -out server.csr \
   -subj "/O=cch-mla dev harness/CN=localhost" 2>/dev/null
 cat > server.ext <<EOF
-subjectAltName = DNS:localhost, IP:127.0.0.1
+subjectAltName = $SERVER_SAN
 extendedKeyUsage = serverAuth
 EOF
 openssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key -CAcreateserial \

@@ -69,7 +69,19 @@ export const resignPayload = (payload: AuditRecordBody): AuditRecordBody => {
   }
 
   const privateKeyPem = loadPrivateKey(dfspId);
-  const protectedHeader = Buffer.from(JSON.stringify({ alg: JWS_ALG, 'FSPIOP-Source': dfspId }), 'utf8').toString('base64url');
+  // Bakes in the four bound claims (qa-review-findings.md F-04) from the record's own transport headers/tags,
+  // exactly as a genuine DFSP signature would - omitted where the record itself carries no value for that field
+  // (prepareTransfer/prepareFxTransfer have no httpPath tag), rather than signing a claim the record cannot back.
+  const { httpMethod, httpPath } = payload.metadata.trace.tags;
+  const destination = payload.content.headers['fspiop-destination'];
+  const claims: Record<string, unknown> = {
+    alg: JWS_ALG,
+    'FSPIOP-Source': dfspId,
+    ...(destination === undefined ? {} : { 'FSPIOP-Destination': destination }),
+    ...(httpMethod === undefined ? {} : { 'FSPIOP-HTTP-Method': httpMethod.toUpperCase() }),
+    ...(httpPath === undefined ? {} : { 'FSPIOP-URI': httpPath }),
+  };
+  const protectedHeader = Buffer.from(JSON.stringify(claims), 'utf8').toString('base64url');
   const payloadB64Url = Buffer.from(JSON.stringify(body), 'utf8').toString('base64url');
   const signature = cryptoSign(NODE_ALGORITHM, Buffer.from(`${protectedHeader}.${payloadB64Url}`, 'ascii'), privateKeyPem).toString(
     'base64url',

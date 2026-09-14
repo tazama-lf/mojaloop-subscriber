@@ -39,7 +39,7 @@ const BROKER_HOST = BROKER_ADDRESS.split(':')[0] ?? 'localhost';
 const BROKER_PORT = Number(BROKER_ADDRESS.split(':')[1] ?? '19092');
 const TOPIC = process.env.KAFKA_AUDIT_TOPIC ?? 'topic-event-audit';
 const PARTITIONS = Number(process.env.KAFKA_PARTITIONS ?? '12');
-const STUB_CONTROL_PORT = Number(process.env.PPA_STUB_PORT ?? '4001');
+const STUB_CONTROL_PORT = Number(process.env.PPA_STUB_CONTROL_PORT ?? '4001');
 const STUB_CONTROL_URL = process.env.PPA_STUB_CONTROL_URL ?? `http://localhost:${String(STUB_CONTROL_PORT)}`;
 
 /** Every DFSP id that appears as an `fspiop-source` in the capture set. `--resign` needs a key per id. */

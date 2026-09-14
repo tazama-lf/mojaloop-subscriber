@@ -7,7 +7,7 @@ import { applyScenarios } from '../capture-feeder/apply-scenarios';
 import { produce } from '../capture-feeder/produce';
 import { print, printError } from '../lib/print';
 
-const CONTROL_PORT = process.env.PPA_STUB_PORT ?? '4001';
+const CONTROL_PORT = process.env.PPA_STUB_CONTROL_PORT ?? '4001';
 
 function listScenarios(): void {
   const byCategory = new Map<string, Scenario[]>();

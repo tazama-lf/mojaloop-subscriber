@@ -34,7 +34,15 @@ jest.mock('kafkajs', () => ({
   Kafka: function Kafka(options: unknown) {
     return mockKafkaFactory(options);
   },
+  // Real kafkajs exports these for pluggable compression codec registration
+  // (src/clients/kafka.client.ts's own module-level LZ4 codec registration
+  // needs them present at import time) - CompressionTypes.LZ4 = 3 matches
+  // kafkajs's own real enum value, not an arbitrary mock choice.
+  CompressionTypes: { None: 0, GZIP: 1, Snappy: 2, LZ4: 3, ZSTD: 4 },
+  CompressionCodecs: {},
 }));
+
+jest.mock('kafka-lz4-lite', () => ({ codec: jest.fn() }));
 
 const LAG_POLL_INTERVAL_MS = 10_000;
 

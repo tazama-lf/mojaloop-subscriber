@@ -3,3 +3,11 @@ build
 coverage
 .env
 __tests__
+# Locally generated test key/secret material - mounted from Secrets at
+# runtime (engineering-rules.md §8: "mounted, not embedded"), never baked
+# into an image layer, including the ppa-stub test-stub image.
+tools/ppa-stub/certs
+tools/ppa-stub/output
+tools/dfsp-keys/private
+tools/dfsp-keys/store
+tools/pii-secret/generated

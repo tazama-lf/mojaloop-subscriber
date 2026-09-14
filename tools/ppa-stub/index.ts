@@ -28,8 +28,14 @@ import { print, printError } from '../lib/print';
 const DEFAULT_CONTROL_PORT = 4001;
 const DEFAULT_MTLS_PORT = 4443;
 
+// Deliberately PPA_STUB_CONTROL_PORT, not PPA_STUB_PORT: Kubernetes injects
+// a same-named <SERVICE_NAME>_PORT env var (e.g. "tcp://10.96.x.x:4001") into
+// every pod that can see a Service named `ppa-stub` - a bare PPA_STUB_PORT
+// collides with that and silently becomes NaN when this reads it as a port
+// number. Found running this as a real Kubernetes Service, not guessed
+// (docs/deployment/local-deployment.md).
 const CERT_DIR = process.env.PPA_STUB_CERT_DIR ?? join(__dirname, 'certs');
-const CONTROL_PORT = Number(process.env.PPA_STUB_PORT ?? DEFAULT_CONTROL_PORT);
+const CONTROL_PORT = Number(process.env.PPA_STUB_CONTROL_PORT ?? DEFAULT_CONTROL_PORT);
 const MTLS_PORT = Number(process.env.PPA_STUB_MTLS_PORT ?? DEFAULT_MTLS_PORT);
 const OUTPUT_PATH = process.env.PPA_STUB_OUTPUT ?? join(__dirname, 'output', 'received.jsonl');
 

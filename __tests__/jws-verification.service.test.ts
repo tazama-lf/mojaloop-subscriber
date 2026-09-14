@@ -51,9 +51,34 @@ const generateKeypair = (): { publicKeyPem: string; privateKeyPem: string } => {
  * signing input is `base64url(protectedHeader) + "." + base64url(payload)`
  * where `payload` is `JSON.stringify(body)` - never a three-part compact
  * JWS string.
+ *
+ * Bakes in all four bound claims (qa-review-findings.md F-04) from the real
+ * `record` being signed for - `FSPIOP-Destination` from its transport
+ * header, `FSPIOP-HTTP-Method`/`FSPIOP-URI` from its tags where present -
+ * exactly as a genuine DFSP signature would, so every test below that signs
+ * and verifies without deliberately tampering passes `checkBoundClaims` by
+ * construction. `FSPIOP-HTTP-Method` is upper-cased, matching the real
+ * capture evidence that the header is upper-case while `tags.httpMethod` is
+ * lower-case - this also means every "valid signature" test below already
+ * exercises the case-insensitive comparison, not just the mismatch tests
+ * that exercise it explicitly.
  */
-const signFspiopHeader = (body: Record<string, unknown>, dfspId: string, privateKeyPem: string, alg: JwsAlgorithm = 'RS256'): string => {
-  const protectedHeader = Buffer.from(JSON.stringify({ alg, 'FSPIOP-Source': dfspId }), 'utf8').toString('base64url');
+const signFspiopHeader = (
+  record: AuditRecordBody,
+  body: Record<string, unknown>,
+  dfspId: string,
+  privateKeyPem: string,
+  alg: JwsAlgorithm = 'RS256',
+): string => {
+  const { httpMethod, httpPath } = record.metadata.trace.tags;
+  const claims: Record<string, unknown> = {
+    alg,
+    'FSPIOP-Source': dfspId,
+    'FSPIOP-Destination': record.content.headers['fspiop-destination'],
+    ...(httpMethod === undefined ? {} : { 'FSPIOP-HTTP-Method': httpMethod.toUpperCase() }),
+    ...(httpPath === undefined ? {} : { 'FSPIOP-URI': httpPath }),
+  };
+  const protectedHeader = Buffer.from(JSON.stringify(claims), 'utf8').toString('base64url');
   const payload = Buffer.from(JSON.stringify(body), 'utf8').toString('base64url');
   const signature = cryptoSign(NODE_ALGORITHM[alg], Buffer.from(`${protectedHeader}.${payload}`, 'ascii'), privateKeyPem).toString(
     'base64url',
@@ -77,7 +102,7 @@ describe('verifyJws - real RS256/384/512 verification (US-MLA-05)', () => {
 
   it.each(['RS256', 'RS384', 'RS512'] as const)('a genuinely valid %s signature verifies', (alg) => {
     const { publicKeyPem, privateKeyPem } = generateKeypair();
-    const signed = withSignature(record, 'test-dfsp', signFspiopHeader(body, 'test-dfsp', privateKeyPem, alg));
+    const signed = withSignature(record, 'test-dfsp', signFspiopHeader(record, body, 'test-dfsp', privateKeyPem, alg));
 
     const result = verifyJws(signed, body, buildKeyStore({ 'test-dfsp': publicKeyPem }));
 
@@ -86,7 +111,7 @@ describe('verifyJws - real RS256/384/512 verification (US-MLA-05)', () => {
 
   it('a tampered body fails verification distinctly, without throwing (US-MLA-05 AC: "tampered body")', () => {
     const { publicKeyPem, privateKeyPem } = generateKeypair();
-    const signed = withSignature(record, 'test-dfsp', signFspiopHeader(body, 'test-dfsp', privateKeyPem));
+    const signed = withSignature(record, 'test-dfsp', signFspiopHeader(record, body, 'test-dfsp', privateKeyPem));
 
     const result = verifyJws(signed, { ...body, amount: 'tampered' }, buildKeyStore({ 'test-dfsp': publicKeyPem }));
 
@@ -96,7 +121,7 @@ describe('verifyJws - real RS256/384/512 verification (US-MLA-05)', () => {
   it("a signature verified against the wrong DFSP's key fails (key mismatch, US-MLA-05 AC)", () => {
     const signer = generateKeypair();
     const impostor = generateKeypair();
-    const signed = withSignature(record, 'test-dfsp', signFspiopHeader(body, 'test-dfsp', signer.privateKeyPem));
+    const signed = withSignature(record, 'test-dfsp', signFspiopHeader(record, body, 'test-dfsp', signer.privateKeyPem));
 
     const result = verifyJws(signed, body, buildKeyStore({ 'test-dfsp': impostor.publicKeyPem }));
 
@@ -134,7 +159,7 @@ describe('verifyJws - real RS256/384/512 verification (US-MLA-05)', () => {
 
   it("a key-source outage is distinguishable from a genuine signature failure (US-MLA-05's own named risk)", () => {
     const { privateKeyPem } = generateKeypair();
-    const signed = withSignature(record, 'test-dfsp', signFspiopHeader(body, 'test-dfsp', privateKeyPem));
+    const signed = withSignature(record, 'test-dfsp', signFspiopHeader(record, body, 'test-dfsp', privateKeyPem));
     const brokenStore: PublicKeyStore = { getKey: () => ({ outcome: 'unavailable', reason: 'directory unreadable' }) };
 
     const result = verifyJws(signed, body, brokenStore);
@@ -144,7 +169,7 @@ describe('verifyJws - real RS256/384/512 verification (US-MLA-05)', () => {
 
   it('no registered key for the sending DFSP fails as invalid-signature, naming the DFSP', () => {
     const { privateKeyPem } = generateKeypair();
-    const signed = withSignature(record, 'unregistered-dfsp', signFspiopHeader(body, 'unregistered-dfsp', privateKeyPem));
+    const signed = withSignature(record, 'unregistered-dfsp', signFspiopHeader(record, body, 'unregistered-dfsp', privateKeyPem));
 
     const result = verifyJws(signed, body, buildKeyStore({}));
 
@@ -153,7 +178,7 @@ describe('verifyJws - real RS256/384/512 verification (US-MLA-05)', () => {
 
   it('no fspiop-source header at all fails as invalid-signature - there is no DFSP to resolve a key against', () => {
     const { publicKeyPem, privateKeyPem } = generateKeypair();
-    const signed = withSignature(record, 'test-dfsp', signFspiopHeader(body, 'test-dfsp', privateKeyPem));
+    const signed = withSignature(record, 'test-dfsp', signFspiopHeader(record, body, 'test-dfsp', privateKeyPem));
     const noSource: AuditRecordBody = {
       ...signed,
       content: { ...signed.content, headers: { ...signed.content.headers, 'fspiop-source': undefined } },
@@ -196,10 +221,108 @@ describe('verifyJws - real RS256/384/512 verification (US-MLA-05)', () => {
 
   it('a malformed public key makes crypto.verify throw, and that is reported as invalid-signature rather than escaping the function', () => {
     const { privateKeyPem } = generateKeypair();
-    const signed = withSignature(record, 'test-dfsp', signFspiopHeader(body, 'test-dfsp', privateKeyPem));
+    const signed = withSignature(record, 'test-dfsp', signFspiopHeader(record, body, 'test-dfsp', privateKeyPem));
 
     const result = verifyJws(signed, body, buildKeyStore({ 'test-dfsp': 'not-a-real-pem-key' }));
 
     expect(result).toEqual({ outcome: 'invalid-signature', reason: expect.stringContaining('verification threw') });
+  });
+
+  describe('bound claims (qa-review-findings.md F-04: a genuinely valid signature over the body must still fail if its protected-header claims contradict the transport metadata)', () => {
+    /**
+     * Each test signs correctly (claims baked in by `signFspiopHeader` match
+     * the record's real transport headers/tags, so the signature itself
+     * stays genuinely valid), then mutates the *transport* side after
+     * signing - exactly what the finding describes: a body signed under one
+     * set of claims re-presented with different transport metadata. The
+     * cryptographic signature never changes; only what it is compared
+     * against does.
+     */
+    it('a destination re-presented under a different fspiop-destination header fails on the bound claim, not as a missing key', () => {
+      const { publicKeyPem, privateKeyPem } = generateKeypair();
+      const signed = withSignature(record, 'test-dfsp', signFspiopHeader(record, body, 'test-dfsp', privateKeyPem));
+      const retargeted: AuditRecordBody = {
+        ...signed,
+        content: { ...signed.content, headers: { ...signed.content.headers, 'fspiop-destination': 'a-different-dfsp' } },
+      };
+
+      const result = verifyJws(retargeted, body, buildKeyStore({ 'test-dfsp': publicKeyPem }));
+
+      expect(result).toEqual({ outcome: 'invalid-signature', reason: expect.stringContaining('FSPIOP-Destination') });
+    });
+
+    it('a source re-presented under a different fspiop-source header fails on the bound claim - registering a key for the new source too, so this genuinely exercises the claim check and not merely an unregistered DFSP', () => {
+      const { publicKeyPem, privateKeyPem } = generateKeypair();
+      const signed = withSignature(record, 'test-dfsp', signFspiopHeader(record, body, 'test-dfsp', privateKeyPem));
+      const resourced: AuditRecordBody = {
+        ...signed,
+        content: { ...signed.content, headers: { ...signed.content.headers, 'fspiop-source': 'a-different-dfsp' } },
+      };
+
+      const result = verifyJws(resourced, body, buildKeyStore({ 'test-dfsp': publicKeyPem, 'a-different-dfsp': publicKeyPem }));
+
+      expect(result).toEqual({ outcome: 'invalid-signature', reason: expect.stringContaining('FSPIOP-Source') });
+    });
+
+    it('an HTTP method re-presented under a different tags.httpMethod fails on the bound claim (a POST re-presented as a PUT flips msgType, which this catches)', () => {
+      const { publicKeyPem, privateKeyPem } = generateKeypair();
+      const signed = withSignature(record, 'test-dfsp', signFspiopHeader(record, body, 'test-dfsp', privateKeyPem));
+      const retagged: AuditRecordBody = {
+        ...signed,
+        metadata: { ...signed.metadata, trace: { ...signed.metadata.trace, tags: { ...signed.metadata.trace.tags, httpMethod: 'put' } } },
+      };
+
+      const result = verifyJws(retagged, body, buildKeyStore({ 'test-dfsp': publicKeyPem }));
+
+      expect(result).toEqual({ outcome: 'invalid-signature', reason: expect.stringContaining('FSPIOP-HTTP-Method') });
+    });
+
+    it('a URI re-presented under a different tags.httpPath fails on the bound claim', () => {
+      const { publicKeyPem, privateKeyPem } = generateKeypair();
+      const signed = withSignature(record, 'test-dfsp', signFspiopHeader(record, body, 'test-dfsp', privateKeyPem));
+      const retagged: AuditRecordBody = {
+        ...signed,
+        metadata: {
+          ...signed.metadata,
+          trace: { ...signed.metadata.trace, tags: { ...signed.metadata.trace.tags, httpPath: '/fxQuotes' } },
+        },
+      };
+
+      const result = verifyJws(retagged, body, buildKeyStore({ 'test-dfsp': publicKeyPem }));
+
+      expect(result).toEqual({ outcome: 'invalid-signature', reason: expect.stringContaining('FSPIOP-URI') });
+    });
+
+    it('the HTTP-method comparison is case-insensitive - the real capture shape (upper-case header claim, lower-case tag) verifies, and so does any other case pairing', () => {
+      const { publicKeyPem, privateKeyPem } = generateKeypair();
+      const signed = withSignature(record, 'test-dfsp', signFspiopHeader(record, body, 'test-dfsp', privateKeyPem));
+      const mixedCase: AuditRecordBody = {
+        ...signed,
+        metadata: {
+          ...signed.metadata,
+          trace: { ...signed.metadata.trace, tags: { ...signed.metadata.trace.tags, httpMethod: 'PoSt' } },
+        },
+      };
+
+      const result = verifyJws(mixedCase, body, buildKeyStore({ 'test-dfsp': publicKeyPem }));
+
+      expect(result).toEqual({ outcome: 'valid' });
+    });
+
+    it('a record with no httpPath tag at all (prepareTransfer/prepareFxTransfer shape) is not held to a URI claim it has no tag to check against - the claim is simply not compared', () => {
+      const { publicKeyPem, privateKeyPem } = generateKeypair();
+      const signed = withSignature(record, 'test-dfsp', signFspiopHeader(record, body, 'test-dfsp', privateKeyPem));
+      const noHttpPathTag: AuditRecordBody = {
+        ...signed,
+        metadata: {
+          ...signed.metadata,
+          trace: { ...signed.metadata.trace, tags: { ...signed.metadata.trace.tags, httpPath: undefined } },
+        },
+      };
+
+      const result = verifyJws(noHttpPathTag, body, buildKeyStore({ 'test-dfsp': publicKeyPem }));
+
+      expect(result).toEqual({ outcome: 'valid' });
+    });
   });
 });

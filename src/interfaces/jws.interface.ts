@@ -14,9 +14,22 @@ export interface FspiopSignatureHeader {
 /** The only three names this codebase supports. Node's `crypto.verify` algorithm identifiers are derived from these, never hardcoded at the call site. */
 export type JwsAlgorithm = 'RS256' | 'RS384' | 'RS512';
 
-/** Decoded `protectedHeader` JSON. Only `alg` is read; the rest are carried for completeness/debugging. */
+/**
+ * Decoded `protectedHeader` JSON. `alg` selects the algorithm; the four
+ * named claims below are checked against the transport headers/tags the
+ * pipeline actually acts on (qa-review-findings.md F-04) - a signature that
+ * verifies over claims contradicting the transport metadata is evidence of
+ * substitution, not a merely-unread field. `Date` is deliberately not typed
+ * or checked here - replay-window enforcement needs a clock-skew policy and
+ * a per-DFSP nonce/window store the stories do not specify (a separate
+ * story to raise, not folded into this check).
+ */
 export interface ProtectedHeader {
   alg: string;
+  'FSPIOP-Source'?: string;
+  'FSPIOP-Destination'?: string;
+  'FSPIOP-HTTP-Method'?: string;
+  'FSPIOP-URI'?: string;
   [key: string]: unknown;
 }
 

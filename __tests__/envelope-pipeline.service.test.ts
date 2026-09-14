@@ -46,9 +46,26 @@ const generateKeypair = (): { publicKeyPem: string; privateKeyPem: string } => {
   };
 };
 
-/** Identical construction to `jws-verification.service.test.ts` - see that file for why this two-field shape, not a compact JWS string. */
-const signFspiopHeader = (body: Record<string, unknown>, dfspId: string, privateKeyPem: string): string => {
-  const protectedHeader = Buffer.from(JSON.stringify({ alg: 'RS256', 'FSPIOP-Source': dfspId }), 'utf8').toString('base64url');
+/**
+ * Identical construction to `jws-verification.service.test.ts` - see that
+ * file for why this two-field shape, not a compact JWS string. Also bakes
+ * in the four bound claims (qa-review-findings.md F-04) from `record`
+ * itself, exactly as that file does, so a record signed here passes
+ * `checkBoundClaims` by construction rather than being caught by the very
+ * check this suite's other tests are not about.
+ */
+const signFspiopHeader = (record: AuditRecordBody, body: Record<string, unknown>, dfspId: string, privateKeyPem: string): string => {
+  const { httpMethod, httpPath } = record.metadata.trace.tags;
+  const claims: Record<string, unknown> = {
+    alg: 'RS256',
+    'FSPIOP-Source': dfspId,
+    ...(record.content.headers['fspiop-destination'] === undefined
+      ? {}
+      : { 'FSPIOP-Destination': record.content.headers['fspiop-destination'] }),
+    ...(httpMethod === undefined ? {} : { 'FSPIOP-HTTP-Method': httpMethod.toUpperCase() }),
+    ...(httpPath === undefined ? {} : { 'FSPIOP-URI': httpPath }),
+  };
+  const protectedHeader = Buffer.from(JSON.stringify(claims), 'utf8').toString('base64url');
   const payload = Buffer.from(JSON.stringify(body), 'utf8').toString('base64url');
   const signature = cryptoSign('RSA-SHA256', Buffer.from(`${protectedHeader}.${payload}`, 'ascii'), privateKeyPem).toString('base64url');
   return JSON.stringify({ signature, protectedHeader });
@@ -61,7 +78,11 @@ const withGenuineSignature = (record: AuditRecordBody, dfspId: string, privateKe
     ...record,
     content: {
       ...record.content,
-      headers: { ...record.content.headers, 'fspiop-source': dfspId, 'fspiop-signature': signFspiopHeader(body, dfspId, privateKeyPem) },
+      headers: {
+        ...record.content.headers,
+        'fspiop-source': dfspId,
+        'fspiop-signature': signFspiopHeader(record, body, dfspId, privateKeyPem),
+      },
     },
   };
 };
@@ -245,11 +266,16 @@ describe('buildEnvelopeFromKafkaValue - the composed Phase 2 + Phase 3 + Phase 4
 
   it('a signature that verifies but leaves envelope construction incomplete (missing fspiop-destination) is surfaced as incomplete-envelope, not silently forwarded', () => {
     const { publicKeyPem, privateKeyPem } = generateKeypair();
-    const signed = withGenuineSignature(findRecord(cases, 'postQuotes', 'start'), 'test-dfsp', privateKeyPem);
-    const noDestination: AuditRecordBody = {
-      ...signed,
-      content: { ...signed.content, headers: { ...signed.content.headers, 'fspiop-destination': undefined } },
+    // Strip the destination BEFORE signing (qa-review-findings.md F-04), not after: a record that consistently
+    // never carried a destination is genuinely incomplete data; a record whose destination was signed then
+    // stripped afterward is exactly the substitution F-04 exists to catch, and is covered by its own test suite
+    // (jws-verification.service.test.ts's "bound claims" describe block), not this one.
+    const base = findRecord(cases, 'postQuotes', 'start');
+    const withoutDestination: AuditRecordBody = {
+      ...base,
+      content: { ...base.content, headers: { ...base.content.headers, 'fspiop-destination': undefined } },
     };
+    const noDestination = withGenuineSignature(withoutDestination, 'test-dfsp', privateKeyPem);
 
     const result = buildEnvelopeFromKafkaValue(JSON.stringify(noDestination), baseDeps(buildKeyStore({ 'test-dfsp': publicKeyPem })));
 

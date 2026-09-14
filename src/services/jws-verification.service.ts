@@ -69,6 +69,47 @@ const decodeProtectedHeader = (protectedHeaderB64Url: string): ProtectedHeader |
 const isJwsAlgorithm = (alg: string): alg is JwsAlgorithm => alg in ALGORITHM_TO_NODE_NAME;
 
 /**
+ * Mojaloop's FSPIOP JWS binds `FSPIOP-Source`/`-Destination`/`-HTTP-Method`/`-URI`
+ * into the protected header so a signature is valid for *this* request, not
+ * merely this body (qa-review-findings.md F-04) - otherwise a body genuinely
+ * signed by DFSP A for `PUT /quotes/X` to DFSP B verifies just as well when
+ * re-presented with a different destination or method. Checked against the
+ * transport headers/tags the pipeline actually acts on, not re-derived from
+ * the (at this point still unverified) protected header itself.
+ *
+ * Source/Destination are compared against the transport headers directly.
+ * HTTP-Method/URI are compared against `tags.httpMethod`/`tags.httpPath` -
+ * the values `envelope-builder.service.ts` and the rest of the pipeline
+ * actually read - not against `content.headers['fspiop-http-method']`/
+ * `['fspiop-uri']`, which nothing downstream consults.
+ *
+ * The header is upper-case (`"POST"`), the tag lower-case (`"post"`) on the
+ * overwhelming majority of records - method is compared case-insensitively,
+ * never by exact string. `prepareTransfer`/`prepareFxTransfer` carry no
+ * `httpPath` tag at all, so the URI claim is checked only where the tag
+ * exists; a record with no `httpPath` tag cannot have that claim challenged
+ * and is not held to a comparison it cannot possibly satisfy.
+ */
+const checkBoundClaims = (record: AuditRecordBody, header: ProtectedHeader): string | undefined => {
+  const { headers } = record.content;
+  const { httpMethod, httpPath } = record.metadata.trace.tags;
+
+  if (header['FSPIOP-Source'] !== headers['fspiop-source']) {
+    return 'protectedHeader FSPIOP-Source does not match the fspiop-source header';
+  }
+  if (header['FSPIOP-Destination'] !== headers['fspiop-destination']) {
+    return 'protectedHeader FSPIOP-Destination does not match the fspiop-destination header';
+  }
+  if (httpMethod !== undefined && String(header['FSPIOP-HTTP-Method']).toLowerCase() !== httpMethod.toLowerCase()) {
+    return 'protectedHeader FSPIOP-HTTP-Method does not match tags.httpMethod';
+  }
+  if (httpPath !== undefined && header['FSPIOP-URI'] !== httpPath) {
+    return 'protectedHeader FSPIOP-URI does not match tags.httpPath';
+  }
+  return undefined;
+};
+
+/**
  * Looks up the sending DFSP's key, then verifies. `dfspId` is read from
  * `content.headers['fspiop-source']` - never from inside `protectedHeader`,
  * which is unverified input at this point and must not be trusted to name
@@ -103,6 +144,11 @@ export const verifyJws = (record: AuditRecordBody, body: Record<string, unknown>
   }
   if (!isJwsAlgorithm(protectedHeader.alg)) {
     return { outcome: 'invalid-signature', reason: `unsupported alg "${protectedHeader.alg}" - only RS256/384/512 are accepted` };
+  }
+
+  const claimMismatch = checkBoundClaims(record, protectedHeader);
+  if (claimMismatch !== undefined) {
+    return { outcome: 'invalid-signature', reason: claimMismatch };
   }
 
   const signingInput = `${header.protectedHeader}.${Buffer.from(JSON.stringify(body), 'utf8').toString('base64url')}`;

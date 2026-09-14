@@ -55,6 +55,8 @@ const MTLS_HOST = process.env.PPA_STUB_HOST ?? 'localhost';
 const MTLS_PORT = Number(process.env.PPA_STUB_MTLS_PORT ?? DEFAULT_PPA_STUB_MTLS_PORT);
 const JWS_PUBLIC_KEY_DIR = join(__dirname, '..', 'dfsp-keys', 'store');
 const PII_SECRET_PATH = join(__dirname, '..', 'pii-secret', 'generated', 'local.secret');
+/** This script's own key directory always exists before it runs (`npm run keys:generate` is a documented prerequisite), so the watch-retry interval (qa-review-findings.md F-01) never actually fires here - the value only has to be a valid positive number. */
+const JWS_WATCH_RETRY_INTERVAL_MS = 10_000;
 
 interface CaptureRecord {
   value: { payload: AuditRecordBody };
@@ -108,7 +110,7 @@ const postOverMtls = async (envelope: EventEnvelope): Promise<{ status: number; 
 
 const buildEnvelopeFor = (record: AuditRecordBody, dfspId: string): EventEnvelope => {
   const logger = new LoggerService('verify-tokenization', 'silent', false);
-  const keyStore = new FilePublicKeyStoreClient(JWS_PUBLIC_KEY_DIR, logger);
+  const keyStore = new FilePublicKeyStoreClient(JWS_PUBLIC_KEY_DIR, logger, JWS_WATCH_RETRY_INTERVAL_MS);
   const secretStore = new FilePiiSecretClient(PII_SECRET_PATH, logger);
 
   const signed = resignPayload({
