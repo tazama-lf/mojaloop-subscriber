@@ -23,8 +23,7 @@ import { PpaCircuitBreaker } from './services/ppa-circuit-breaker.service';
 
 /**
  * Composition root: reads configuration, builds the clients, injects them, and
- * starts the service. It is the only place anything is constructed - no service
- * reaches for a module-level singleton (engineering-rules.md §2.1).
+ * starts the service. It is the only place anything is constructed
  */
 
 const EXIT_CODE_OK = 0;
@@ -55,43 +54,14 @@ interface Service {
 const build = (): Service => {
   const config = loadConfiguration();
   const logger = new LoggerService(config.functionName, config.logLevel, config.logPretty);
-  // Phase 6 (`plan.md` §9): one registry, built once here and injected -
-  // same composition-root discipline as every other client below. Handed to
-  // `KafkaClient` (per-partition lag/pause gauges), the HTTP server (the
-  // `/metrics` scrape route), and `createIngestionHandler` (everything else).
+ 
   const metrics = new PromClientMetrics(config.functionName);
-  // Phase 6's fourth checklist item (`plan.md` §9): built once here, same
-  // composition-root discipline as every other client above. The metrics
-  // sink is always active (`metrics` above); the webhook sink activates only
-  // if `config.alert.webhookUrl` is set (`clients/alert.client.ts`'s own
-  // comment) - R-37 (alerting destination/routing) is still open with CCH.
   const alert = new WebhookAlertClient(config.alert, metrics, logger);
   const kafka = config.kafka.enabled ? new KafkaClient(config.kafka, logger, metrics) : undefined;
-  // US-MLA-05: built once here, at the composition root, and injected -
-  // never a module-level singleton (engineering-rules.md §2.1). Loads
-  // eagerly (its constructor reads the directory synchronously) so a
-  // missing/unreadable key directory is visible in the readiness-adjacent
-  // logs from the first record, not discovered on the first signature check.
   const keyStore = new FilePublicKeyStoreClient(config.jws.publicKeyDir, logger);
-  // US-PII-02: same composition-root discipline as `keyStore` above - built
-  // once, injected, loads eagerly so a missing/unreadable secret is visible
-  // in `/health/ready` from the first probe, not discovered on the first
-  // QUOTE/FXQUOTE record.
   const secretStore = new FilePiiSecretClient(config.pii.secretPath, logger);
-  // `plan.md` §7.1 #1 (gate item #1): one breaker, built once here and
-  // injected - same composition-root discipline as `keyStore`/`secretStore`
-  // above, not a module-level singleton. Deliberately process-wide, not
-  // per-partition - see `circuit-breaker.service.ts`'s own comment for why
-  // a single shared counter is the correct model for this specific failure
-  // domain, unlike `ppaBreaker` below.
   const piiBreaker = new CircuitBreaker(config.pii.circuitBreakerThreshold);
-  // US-MLA-06: built once here, same composition-root discipline as every
-  // other client above - certs and `baseUrl` are read/parsed once at
-  // construction, never per call (`ppa.client.ts`'s own comment).
   const ppaClient = new HttpsPpaClient(config.ppa, logger);
-  // `plan.md` §8: one breaker, built once here and injected - deliberately
-  // per-partition (`ppa-circuit-breaker.service.ts`'s own comment), unlike
-  // `piiBreaker` above.
   const ppaBreaker = new PpaCircuitBreaker(config.ppa.circuitBreakerThreshold);
 
   const health = createHealthProvider(
@@ -119,15 +89,6 @@ const build = (): Service => {
  * A broker that is unreachable at startup is transient, not fatal: the service
  * stays up and reports `/health/ready` DOWN so the orchestrator keeps it out of
  * rotation.
- *
- * Connect, then join the audit topic's consumer group, then start consuming
- * with `createIngestionHandler` (`services/ingestion-consumer.service.ts`) -
- * Phase 2's own per-record decision (parse → FX-quote-rejection check →
- * canonical selection → classification → payload selection), wired to the
- * real broker for the first time. `kafka.run(...)` resolves once
- * consumption has *started*, not once it ends (kafkajs's own behaviour,
- * confirmed live against the harness in Phase 2's first checklist item) -
- * it does not block startup.
  */
 const connectKafka = async (service: Service): Promise<void> => {
   if (service.kafka === undefined) {
@@ -164,12 +125,6 @@ const start = async (service: Service): Promise<void> => {
   await connectKafka(service);
 };
 
-/**
- * Stop consuming before closing the HTTP server, never after: an in-flight
- * record still needs its PPA dispatch and offset commit to finish, and tearing
- * the process down underneath it would leave the offset uncommitted for an
- * event the PPA had already accepted (engineering-rules.md N1).
- */
 const shutdown = async (service: Service, signal: string): Promise<void> => {
   service.logger.log(`Received ${signal}, shutting down`, { serviceOperation: 'shutdown' });
   try {
