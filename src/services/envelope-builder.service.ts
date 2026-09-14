@@ -18,18 +18,34 @@ const ID_TAG_BY_EVENT_TYPE: Readonly<Record<EventType, string>> = {
   FXTRANSFER: 'commitRequestId',
 };
 
+/** The one operation whose canonical record's id lives in httpPath, not a tag - confirmed 14/14 in raw_export_500.json (see idFromHttpPathFallback below). */
+const HTTP_PATH_ID_FALLBACK_OPERATION = 'putFxQuotesByID';
+
+/** `/fxQuotes/{conversionRequestId}` - the one confirmed shape of that operation's own httpPath tag. */
+const FX_QUOTE_CALLBACK_PATH = /^\/fxQuotes\/([^/]+)$/;
+
 /**
  * `putFxQuotesByID` is the one confirmed exception: its `conversionRequestId`
  * tag lives on the **`egress`** half, not the canonical `start` half this
  * pipeline selects. The canonical `start` record still carries the value, as
  * the trailing segment of `tags.httpPath` (`/fxQuotes/{id}`) - confirmed
  * equal to the sibling `egress` record's tag in every capture checked.
+ *
+ * Scoped to this one operation and this one path shape, deliberately: a
+ * generic "take the last httpPath segment" fallback also matched every other
+ * POST record's own resource path (`/quotes`, `/fxQuotes`, `/transfers`)
+ * whenever its primary id tag happened to be absent, fabricating an `id`
+ * like `"quotes"` instead of failing construction (qa-review-findings.md
+ * F-02) - a value that passes schema and PPA's idempotency check would then
+ * treat every subsequent quote as a duplicate of it.
  */
+/** The capture group in `FX_QUOTE_CALLBACK_PATH` above. */
+const CAPTURED_ID_GROUP = 1;
+
 const idFromHttpPathFallback = (record: AuditRecordBody): string | undefined => {
-  const { httpPath } = record.metadata.trace.tags;
-  if (httpPath === undefined) return undefined;
-  const segment = httpPath.split('/').pop();
-  return segment === undefined || segment === '' ? undefined : segment;
+  const { operation, httpPath } = record.metadata.trace.tags;
+  if (operation !== HTTP_PATH_ID_FALLBACK_OPERATION || httpPath === undefined) return undefined;
+  return FX_QUOTE_CALLBACK_PATH.exec(httpPath)?.[CAPTURED_ID_GROUP];
 };
 
 /** Read straight off the event, never generated. */

@@ -88,28 +88,65 @@ describe('extractId - per-eventType tag, per D3 (US-MLA-04 Method step 1; plan.m
     },
   );
 
-  it('returns undefined when neither the direct tag nor httpPath is present - synthetic, no real capture has ever hit this', () => {
-    const record = findRecord(cases, 'postQuotes', 'start');
-    const stripped: AuditRecordBody = {
+  /**
+   * qa-review-findings.md F-02: the httpPath fallback previously took the
+   * last path segment for *any* operation missing its primary id tag, which
+   * fabricated an id from the resource name itself - "quotes" for a
+   * postQuotes record, "fxQuotes" for postFxQuotes, and a plausible-looking
+   * (but wrong) id-shaped segment for putQuotesByID. It is now scoped to the
+   * one confirmed exception (putFxQuotesByID) and one confirmed shape
+   * (`/fxQuotes/{id}`), so every one of these must fail construction instead.
+   */
+  it('does not fall back to the httpPath resource-name segment for any operation other than putFxQuotesByID (qa-review-findings.md F-02)', () => {
+    const stripTag = (record: AuditRecordBody, tag: 'quoteId' | 'conversionRequestId'): AuditRecordBody => ({
       ...record,
       metadata: {
         ...record.metadata,
-        trace: { ...record.metadata.trace, tags: { ...record.metadata.trace.tags, quoteId: undefined, httpPath: undefined } },
+        trace: { ...record.metadata.trace, tags: { ...record.metadata.trace.tags, [tag]: undefined } },
       },
-    };
-    expect(extractId(stripped, 'QUOTE')).toBeUndefined();
+    });
+
+    // postQuotes' own httpPath is "/quotes" - the pre-fix fallback fabricated id: "quotes".
+    const postQuotes = findRecord(cases, 'postQuotes', 'start');
+    expect(postQuotes.metadata.trace.tags.httpPath).toBeDefined();
+    expect(extractId(stripTag(postQuotes, 'quoteId'), 'QUOTE')).toBeUndefined();
+
+    // putQuotesByID's own httpPath ends in a plausible-looking id segment - still must not be used; this operation is not the confirmed exception.
+    const putQuotesByID = findRecord(cases, 'putQuotesByID', 'start');
+    expect(putQuotesByID.metadata.trace.tags.httpPath).toBeDefined();
+    expect(extractId(stripTag(putQuotesByID, 'quoteId'), 'QUOTE')).toBeUndefined();
+
+    // postFxQuotes' own httpPath is "/fxQuotes" - the pre-fix fallback fabricated id: "fxQuotes".
+    const postFxQuotes = findRecord(cases, 'postFxQuotes', 'start');
+    expect(postFxQuotes.metadata.trace.tags.httpPath).toBeDefined();
+    expect(extractId(stripTag(postFxQuotes, 'conversionRequestId'), 'FXQUOTE')).toBeUndefined();
   });
 
-  it('an httpPath with an empty trailing segment (trailing slash) does not fall back to an empty-string id', () => {
-    const record = findRecord(cases, 'postQuotes', 'start');
+  it('returns undefined for putFxQuotesByID itself when neither the direct tag nor httpPath is present - synthetic, no real capture has ever hit this', () => {
+    const record = findRecord(cases, 'putFxQuotesByID', 'start');
     const stripped: AuditRecordBody = {
       ...record,
       metadata: {
         ...record.metadata,
-        trace: { ...record.metadata.trace, tags: { ...record.metadata.trace.tags, quoteId: undefined, httpPath: '/quotes/' } },
+        trace: { ...record.metadata.trace, tags: { ...record.metadata.trace.tags, conversionRequestId: undefined, httpPath: undefined } },
       },
     };
-    expect(extractId(stripped, 'QUOTE')).toBeUndefined();
+    expect(extractId(stripped, 'FXQUOTE')).toBeUndefined();
+  });
+
+  it('an httpPath with an empty trailing segment (trailing slash) does not fall back to an empty-string id, for the one operation the fallback is scoped to', () => {
+    const record = findRecord(cases, 'putFxQuotesByID', 'start');
+    const stripped: AuditRecordBody = {
+      ...record,
+      metadata: {
+        ...record.metadata,
+        trace: {
+          ...record.metadata.trace,
+          tags: { ...record.metadata.trace.tags, conversionRequestId: undefined, httpPath: '/fxQuotes/' },
+        },
+      },
+    };
+    expect(extractId(stripped, 'FXQUOTE')).toBeUndefined();
   });
 });
 
