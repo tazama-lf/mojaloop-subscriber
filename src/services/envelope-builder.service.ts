@@ -4,27 +4,13 @@ import type { AuditRecordBody } from '../interfaces/audit-record.interface';
 import type { EventEnvelope, EventType, MsgType } from '../interfaces/event-envelope.interface';
 
 /**
- * Envelope construction (US-MLA-04; core-knowledge.md §5). Builds the
- * MLA -> PPA contract from Phase 2's own output (`IngestionOutcome`'s
- * `forwarded` variant) plus two values only the orchestration layer can
- * supply - `correlationId` and `timestamp` - so this stays a pure function
- * (engineering-rules.md §3, Dependency Inversion "stops at pure functions"):
- * no clock, no UUID generator, no I/O of any kind is reached for here.
- *
- * **D3's per-`eventType` scheme is what `id` follows** (`plan.md` §3.1,
- * §3.2) - settled as Option A, agreed directly with PPA's owners, never a
- * leg-wide anchor. Built against this as the recommended default while
- * that conversation was still open; final now, not provisional.
+ * Envelope construction. Builds the MLA -> PPA contract from Phase 2's own
+ * output plus two values only the orchestration layer can supply -
+ * `correlationId` and `timestamp` - so this stays a pure function: no clock,
+ * no UUID generator, no I/O of any kind is reached for here.
  */
 
-/**
- * The tag name that carries each `eventType`'s business identifier
- * (core-knowledge.md §2.6; `plan.md` §3.2's tag-availability table), keyed by
- * `eventType` rather than `operation` because every canonical operation for
- * a given `eventType` shares the same tag name **except** one - see
- * `extractId`'s own comment for the one confirmed exception this table does
- * not capture.
- */
+/** The tag name carrying each `eventType`'s business identifier. */
 const ID_TAG_BY_EVENT_TYPE: Readonly<Record<EventType, string>> = {
   QUOTE: 'quoteId',
   FXQUOTE: 'conversionRequestId',
@@ -33,24 +19,11 @@ const ID_TAG_BY_EVENT_TYPE: Readonly<Record<EventType, string>> = {
 };
 
 /**
- * **New evidence beyond `plan.md` §3.2's own table, found while building
- * this story.** That table counts `conversionRequestId` present on
- * "exactly the start count" for `putFxQuotesByID` and reads that as
- * "present on the canonical (`start`) record" - true in aggregate count
- * only. Checked directly against every `putFxQuotesByID` pair in
- * `raw_export_500.json` (14 of 14): the tag is present on the **`egress`**
- * half, not the canonical `start` half D1 selects - the opposite of what the
- * count alone implies. `plan.md` §3.2 needs a correcting footnote; this is
- * that correction, in code, with the fallback it requires.
- *
- * The canonical `start` record for `putFxQuotesByID` still carries the
- * value - as the trailing segment of `tags.httpPath` (`/fxQuotes/{id}`,
- * matching the classification table's own "Resource path" column,
- * core-knowledge.md §2.4). Confirmed to equal the sibling `egress` record's
- * `conversionRequestId` tag for all 14 pairs, zero exceptions. This fallback
- * is deliberately scoped to fire only when the direct tag is absent, so it
- * changes nothing for the eleven other operations, all of which carry their
- * `id` tag directly (also zero exceptions, same sweep).
+ * `putFxQuotesByID` is the one confirmed exception: its `conversionRequestId`
+ * tag lives on the **`egress`** half, not the canonical `start` half this
+ * pipeline selects. The canonical `start` record still carries the value, as
+ * the trailing segment of `tags.httpPath` (`/fxQuotes/{id}`) - confirmed
+ * equal to the sibling `egress` record's tag in every capture checked.
  */
 const idFromHttpPathFallback = (record: AuditRecordBody): string | undefined => {
   const { httpPath } = record.metadata.trace.tags;
@@ -59,20 +32,17 @@ const idFromHttpPathFallback = (record: AuditRecordBody): string | undefined => 
   return segment === undefined || segment === '' ? undefined : segment;
 };
 
-/** US-MLA-04 Method step 1 (the `id` half): "read straight off the event, never generated." */
+/** Read straight off the event, never generated. */
 export const extractId = (record: AuditRecordBody, eventType: EventType): string | undefined =>
   record.metadata.trace.tags[ID_TAG_BY_EVENT_TYPE[eventType]] ?? idFromHttpPathFallback(record);
 
 /**
- * US-MLA-04 Method step 2: `request` for a POST leg, `callback` for
- * PUT/PATCH - read from `tags.httpMethod`, confirmed present and
- * unambiguous (lowercase or uppercase, never mixed within one record) on
- * every one of the 116 canonical records checked directly against
- * `raw_export_500.json`. Deliberately not derived from `operation` via a
- * lookup table: `operation` already does double duty for classification
- * (D2) and canonical selection (D1); a third table keyed on the same field
- * for a third purpose is exactly the kind of derived-from-derived state
- * engineering-rules.md §4 asks to avoid where a direct signal already exists.
+ * `request` for a POST leg, `callback` for PUT/PATCH - read from
+ * `tags.httpMethod`, confirmed present and unambiguous on every canonical
+ * record checked. Deliberately not derived from `operation` via a lookup
+ * table - `operation` already does double duty for classification and
+ * canonical selection; a third table for a third purpose would be
+ * derived-from-derived state.
  */
 export const deriveMsgType = (record: AuditRecordBody): MsgType | undefined => {
   const method = record.metadata.trace.tags.httpMethod?.toLowerCase();
@@ -81,15 +51,7 @@ export const deriveMsgType = (record: AuditRecordBody): MsgType | undefined => {
   return undefined;
 };
 
-/**
- * D7: populated only when `isTransferRejection` holds - the one rejection
- * shape that ever reaches envelope construction at all. An FX-quote
- * rejection never gets here (`isFxQuoteRejection` is skipped upstream in
- * Phase 2's `processRecord`, before canonical selection), so this is not a
- * general "any error shape" detector, only the specific one D1/D5 leave
- * live. Field paths (`TxInfAndSts.StsRsnInf.Rsn.Prtry` /
- * `.AddtlInf`) confirmed directly against `transfer-rejections.json`.
- */
+/** Populated only when `isTransferRejection` holds - the one rejection shape that ever reaches envelope construction (an FX-quote rejection is skipped upstream, before canonical selection). */
 const extractError = (record: AuditRecordBody): EventEnvelope['error'] => {
   if (!isTransferRejection(record)) return undefined;
   const txInfAndSts = record.content.payload?.TxInfAndSts as { StsRsnInf?: { Rsn?: { Prtry?: string }; AddtlInf?: string } } | undefined;
@@ -111,16 +73,7 @@ export interface EnvelopeBuildInput {
 export type EnvelopeBuildResult =
   { readonly outcome: 'built'; readonly envelope: EventEnvelope } | { readonly outcome: 'incomplete'; readonly detail: string };
 
-/**
- * US-MLA-04 Method steps 2-5: derive, assemble, then validate completeness.
- * Missing `msgType`, `eventType`, `id`, `fspiop-source` or
- * `fspiop-destination` fails construction outright (US-MLA-04 AC;
- * `plan.md` §6's checklist) - `eventType` itself can never be missing here
- * since it is Phase 2's own precondition for reaching a `forwarded` outcome,
- * but it is still named in the check so the function's own contract matches
- * the story text exactly, not just "the two fields that can actually fail
- * today."
- */
+/** Derive, assemble, then validate completeness. Missing `msgType`, `eventType`, `id`, `fspiop-source` or `fspiop-destination` fails construction outright. */
 export const buildEnvelope = (input: EnvelopeBuildInput): EnvelopeBuildResult => {
   const { record, eventType, body, correlationId, timestamp } = input;
 

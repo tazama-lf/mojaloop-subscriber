@@ -4,38 +4,22 @@ import type { AuditRecordBody } from '../interfaces/audit-record.interface';
 import type { FspiopSignatureHeader, JwsAlgorithm, ProtectedHeader, PublicKeyStore } from '../interfaces/jws.interface';
 
 /**
- * Real cryptographic JWS verification (US-MLA-05; core-knowledge.md §3.3).
- * No JWS/JOSE library is used - Node's built-in `crypto.verify` covers
- * RS256/384/512 directly (`continue - before phase 3.md` §8: no dependency
- * already existed and there is no POC precedent to port, since the POC only
- * ever checked header *presence*).
+ * Real cryptographic JWS verification. No JWS/JOSE library - Node's built-in
+ * `crypto.verify` covers RS256/384/512 directly.
  *
- * **What this verifies against, and why - the byte-exactness question
- * `continue - before phase 3.md` §8 names as this phase's first trap.** The
- * wire shape (`jws.interface.ts`'s doc comment) is Mojaloop's two-field
- * `{signature, protectedHeader}` form, not a three-part compact JWS string -
- * the signing input is `base64url(protectedHeader) + "." +
- * base64url(payload)`, and `payload` is never carried in the header. This
- * verifies against `JSON.stringify(body)`, where `body` is the *same* value
- * `selectPayload` (D6) already chose and the envelope already carries - the
- * FSPIOP form the DFSP actually sent, not `content.payload` (Mojaloop's own
- * internal ISO 20022 transform, confirmed a *different* shape for
- * quote-family records in `payload-selection.service.ts`'s module comment).
- * **This is empirically self-consistent** - verified directly against
- * `raw_export_500.json`: `value.rawPayload` (the capture's own claimed raw
- * bytes) decodes to a string byte-identical to `JSON.stringify(value.payload)`
- * for the sampled record, meaning the audit pipeline itself only ever held a
- * parsed-then-restringified body, never the original wire bytes independently.
- * **What it does NOT prove:** that `JSON.stringify(body)` reproduces the
- * exact bytes a *genuine* DFSP signed - V8's key-insertion-order stringify
- * happens to match a JSON-parsed-then-restored object here, but a real DFSP
- * request could differ in whitespace, key order, or number formatting in a
- * way this can never detect without the original bytes. This is exactly why
- * `plan.md` §13.1/§14 Q1 keeps genuine-signature verification blocked on
- * COMESA providing real keys - this mechanism is proven correct against
- * fixtures this codebase signs itself (`tools/dfsp-keys`,
- * `tools/capture-feeder`'s `--resign`), never claimed proven against a real
- * DFSP signature.
+ * **What this verifies against.** The wire shape (`jws.interface.ts`) is
+ * Mojaloop's two-field `{signature, protectedHeader}` form, not a
+ * three-part compact JWS string - the signing input is
+ * `base64url(protectedHeader) + "." + base64url(payload)`. This verifies
+ * against `JSON.stringify(body)`, where `body` is the same value
+ * `selectPayload` already chose - the FSPIOP form the DFSP actually sent,
+ * never `content.payload` (Mojaloop's own internal ISO 20022 transform).
+ *
+ * **What this does NOT prove:** that `JSON.stringify(body)` reproduces the
+ * exact bytes a genuine DFSP signed - key order/whitespace/number formatting
+ * could differ in a way this can never detect without the original wire
+ * bytes. This is proven correct against fixtures this codebase signs itself,
+ * never against a real DFSP signature.
  */
 
 const ALGORITHM_TO_NODE_NAME: Readonly<Record<JwsAlgorithm, string>> = {
@@ -50,14 +34,7 @@ export type JwsVerificationResult =
   | { readonly outcome: 'invalid-signature'; readonly reason: string }
   | { readonly outcome: 'key-unavailable'; readonly reason: string };
 
-/**
- * Step 1 (US-MLA-05 Method): "read the `FSPIOP-Signature` header ... before
- * any decoding or field extraction changes the body." Confirmed zero
- * exceptions across every canonical record with a signature: always
- * lowercase `fspiop-signature`, never a case variant (unlike `content.payload`
- * fields, which do vary by record family) - no case-insensitive lookup is
- * needed here.
- */
+/** Reads the `FSPIOP-Signature` header before any decoding or field extraction changes the body. Always lowercase `fspiop-signature` - no case-insensitive lookup needed. */
 const extractSignatureHeader = (record: AuditRecordBody): FspiopSignatureHeader | undefined => {
   const raw = record.content.headers['fspiop-signature'];
   if (raw === undefined) return undefined;
@@ -92,18 +69,14 @@ const decodeProtectedHeader = (protectedHeaderB64Url: string): ProtectedHeader |
 const isJwsAlgorithm = (alg: string): alg is JwsAlgorithm => alg in ALGORITHM_TO_NODE_NAME;
 
 /**
- * US-MLA-05 Method steps 2-3: look up the sending DFSP's key, then verify.
- * `dfspId` is read from `content.headers['fspiop-source']` - the same
- * transport-level header the envelope's own `fspiop-source` field sources
- * from (`envelope-builder.service.ts`) - never from inside `protectedHeader`,
+ * Looks up the sending DFSP's key, then verifies. `dfspId` is read from
+ * `content.headers['fspiop-source']` - never from inside `protectedHeader`,
  * which is unverified input at this point and must not be trusted to name
  * its own signer.
  *
- * **Ordering matches US-MLA-05 Method exactly:** missing header first (step
- * 1 can fail before any lookup happens), then key-source outage (step 2,
- * distinguished from every later failure per this story's own named risk),
- * then a malformed/unsupported header shape, then the cryptographic check
- * itself (step 3-4).
+ * Ordering: missing header, then key-source outage (distinguished from every
+ * later failure), then a malformed/unsupported header shape, then the
+ * cryptographic check itself.
  */
 export const verifyJws = (record: AuditRecordBody, body: Record<string, unknown>, keyStore: PublicKeyStore): JwsVerificationResult => {
   const header = extractSignatureHeader(record);
@@ -144,9 +117,7 @@ export const verifyJws = (record: AuditRecordBody, body: Record<string, unknown>
       signatureBytes,
     );
   } catch (err) {
-    // A malformed key or signature (wrong length, wrong DER shape) throws
-    // from `crypto.verify` rather than returning `false` - both mean "does
-    // not verify", so both are the same outcome to this function's caller.
+    // A malformed key or signature throws from `crypto.verify` rather than returning `false` - both mean "does not verify".
     return { outcome: 'invalid-signature', reason: `verification threw: ${err instanceof Error ? err.message : String(err)}` };
   }
 
