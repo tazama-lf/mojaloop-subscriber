@@ -14,10 +14,25 @@ const minimalEnabledKafka: Environment = {
   KAFKA_AUDIT_TOPIC: 'topic-event-audit',
 };
 
+/**
+ * The six security-relevant values that carry no default (qa-review-findings.md
+ * F-03) - required in every test below that expects `loadConfiguration` to
+ * resolve rather than reject, so each such test still isolates the one thing
+ * it actually targets instead of failing on an unrelated missing variable.
+ */
+const minimalSecurityConfig: Environment = {
+  PPA_BASE_URL: 'https://localhost:4443',
+  PPA_CLIENT_CERT_PATH: 'tools/ppa-stub/certs/client.crt',
+  PPA_CLIENT_KEY_PATH: 'tools/ppa-stub/certs/client.key',
+  PPA_CA_CERT_PATH: 'tools/ppa-stub/certs/ca.crt',
+  JWS_PUBLIC_KEY_DIR: 'tools/dfsp-keys/store',
+  PII_SECRET_PATH: 'tools/pii-secret/generated/local.secret',
+};
+
 describe('loadConfiguration', () => {
   describe('defaults', () => {
-    it('resolves a complete configuration from an empty environment', () => {
-      const config = loadConfiguration({});
+    it('resolves a complete configuration once the required security values are supplied', () => {
+      const config = loadConfiguration(minimalSecurityConfig);
 
       expect(config.functionName).toBe('cch-mla');
       expect(config.nodeEnv).toBe('dev');
@@ -28,7 +43,7 @@ describe('loadConfiguration', () => {
     });
 
     it('defaults the Kafka consumer to disabled so the service starts with no broker present', () => {
-      const config = loadConfiguration({});
+      const config = loadConfiguration(minimalSecurityConfig);
 
       expect(config.kafka.enabled).toBe(false);
       expect(config.kafka.brokers).toEqual(['localhost:9092']);
@@ -40,11 +55,11 @@ describe('loadConfiguration', () => {
     });
 
     it('defaults the audit topic to the confirmed topic name, not the POC placeholder', () => {
-      expect(loadConfiguration({}).kafka.auditTopic).toBe('topic-event-audit');
+      expect(loadConfiguration(minimalSecurityConfig).kafka.auditTopic).toBe('topic-event-audit');
     });
 
-    it("defaults PPA delivery to plan.md §8.1's decided values, addressing the local ppa-stub's own mTLS port, with its own local-harness mTLS identity", () => {
-      const { ppa } = loadConfiguration({});
+    it("defaults PPA's own numeric retry/breaker fields to plan.md §8.1's decided values, once the security-relevant fields (F-03) are supplied", () => {
+      const { ppa } = loadConfiguration(minimalSecurityConfig);
 
       expect(ppa).toEqual({
         baseUrl: 'https://localhost:4443',
@@ -59,12 +74,8 @@ describe('loadConfiguration', () => {
       });
     });
 
-    it('defaults the JWS public key directory to the local harness path', () => {
-      expect(loadConfiguration({}).jws).toEqual({ publicKeyDir: 'tools/dfsp-keys/store' });
-    });
-
-    it("defaults the PII secret path to the local harness path, never a production location, and the retry/breaker shape to plan.md §7.1 #1 / §8.1 #2's recommended defaults", () => {
-      expect(loadConfiguration({}).pii).toEqual({
+    it("defaults PII's own numeric retry/breaker fields to plan.md §7.1 #1 / §8.1 #2's recommended defaults, once the security-relevant fields (F-03) are supplied", () => {
+      expect(loadConfiguration(minimalSecurityConfig).pii).toEqual({
         secretPath: 'tools/pii-secret/generated/local.secret',
         maxRetries: 3,
         retryBaseMs: 1000,
@@ -74,17 +85,27 @@ describe('loadConfiguration', () => {
     });
 
     it('reads from process.env when no environment is supplied', () => {
-      expect(loadConfiguration().functionName).toBeDefined();
+      const original = { ...process.env };
+      Object.assign(process.env, minimalSecurityConfig, { FUNCTION_NAME: 'from-process-env' });
+      try {
+        expect(loadConfiguration().functionName).toBe('from-process-env');
+      } finally {
+        process.env = original;
+      }
     });
 
     it("defaults the alert sink to metrics-only - no webhook URL, per plan.md §9's own Blocked note that R-37 (destination/routing) is still open with CCH", () => {
-      expect(loadConfiguration({}).alert).toEqual({ webhookUrl: undefined, webhookTimeoutMs: 3000 });
+      expect(loadConfiguration(minimalSecurityConfig).alert).toEqual({ webhookUrl: undefined, webhookTimeoutMs: 3000 });
     });
   });
 
   describe('alert (Phase 6 §9 checklist item 4)', () => {
     it('reads a configured webhook URL and timeout - the sink is configurable (N6), never a guessed destination', () => {
-      const config = loadConfiguration({ ALERT_WEBHOOK_URL: 'https://alerts.example/hooks/cch-mla', ALERT_WEBHOOK_TIMEOUT_MS: '5000' });
+      const config = loadConfiguration({
+        ...minimalSecurityConfig,
+        ALERT_WEBHOOK_URL: 'https://alerts.example/hooks/cch-mla',
+        ALERT_WEBHOOK_TIMEOUT_MS: '5000',
+      });
 
       expect(config.alert).toEqual({ webhookUrl: 'https://alerts.example/hooks/cch-mla', webhookTimeoutMs: 5000 });
     });
@@ -147,30 +168,49 @@ describe('loadConfiguration', () => {
     });
 
     it('treats an empty or whitespace-only value as unset', () => {
-      const config = loadConfiguration({ FUNCTION_NAME: '', HOST: '   ' });
+      const config = loadConfiguration({ ...minimalSecurityConfig, FUNCTION_NAME: '', HOST: '   ' });
 
       expect(config.functionName).toBe('cch-mla');
       expect(config.host).toBe('0.0.0.0');
     });
 
     it('trims surrounding whitespace', () => {
-      expect(loadConfiguration({ FUNCTION_NAME: '  mla-one  ' }).functionName).toBe('mla-one');
+      expect(loadConfiguration({ ...minimalSecurityConfig, FUNCTION_NAME: '  mla-one  ' }).functionName).toBe('mla-one');
     });
 
     it('accepts a log level in any case', () => {
-      expect(loadConfiguration({ LOG_LEVEL: 'WARN' }).logLevel).toBe('warn');
+      expect(loadConfiguration({ ...minimalSecurityConfig, LOG_LEVEL: 'WARN' }).logLevel).toBe('warn');
     });
 
     it('splits a broker list and trims each entry', () => {
-      const config = loadConfiguration({ KAFKA_BROKERS: ' a:9092 , b:9092 ,, c:9092 ' });
+      const config = loadConfiguration({ ...minimalSecurityConfig, KAFKA_BROKERS: ' a:9092 , b:9092 ,, c:9092 ' });
 
       expect(config.kafka.brokers).toEqual(['a:9092', 'b:9092', 'c:9092']);
     });
   });
 
+  describe('required security-relevant configuration (qa-review-findings.md F-03)', () => {
+    it.each([
+      ['PPA_BASE_URL'],
+      ['PPA_CLIENT_CERT_PATH'],
+      ['PPA_CLIENT_KEY_PATH'],
+      ['PPA_CA_CERT_PATH'],
+      ['JWS_PUBLIC_KEY_DIR'],
+      ['PII_SECRET_PATH'],
+    ])("refuses to resolve when %s is missing, never falling back to this repo's own local-harness value", (name) => {
+      const env: Environment = { ...minimalSecurityConfig, [name]: undefined };
+
+      expect(() => loadConfiguration(env)).toThrow(`Required environment variable ${name} is not set`);
+    });
+
+    it('refuses to resolve from a completely empty environment', () => {
+      expect(() => loadConfiguration({})).toThrow('Required environment variable PPA_BASE_URL is not set');
+    });
+  });
+
   describe('required when the consumer is enabled', () => {
     it('accepts an enabled consumer with every required value present', () => {
-      const config = loadConfiguration(minimalEnabledKafka);
+      const config = loadConfiguration({ ...minimalSecurityConfig, ...minimalEnabledKafka });
 
       expect(config.kafka.enabled).toBe(true);
       expect(config.kafka.groupId).toBe('cch-mla-dedicated');
@@ -196,7 +236,7 @@ describe('loadConfiguration', () => {
 
   describe('malformed values are fatal, never silently defaulted', () => {
     it('rejects a non-numeric number', () => {
-      expect(() => loadConfiguration({ PPA_TIMEOUT_MS: 'soon' })).toThrow(
+      expect(() => loadConfiguration({ ...minimalSecurityConfig, PPA_TIMEOUT_MS: 'soon' })).toThrow(
         'Environment variable PPA_TIMEOUT_MS must be a number, got "soon"',
       );
     });

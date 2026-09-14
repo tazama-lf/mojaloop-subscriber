@@ -118,27 +118,33 @@ const loadKafka = (env: Environment): Configuration['kafka'] => {
   };
 };
 
-/** The three cert paths are MLA's own local-harness mTLS identity (`npm run certs:generate`) - not a production location. */
+/**
+ * `baseUrl` and the three cert paths carry no default (qa-review-findings.md
+ * F-03) - an mTLS identity and address are security-relevant (N6,
+ * engineering-rules.md §8: "never default a security-relevant setting").
+ * The repo's own local-harness values live in `.env.template`
+ * (`npm run certs:generate`), not here.
+ */
 const loadPpa = (env: Environment): Configuration['ppa'] => ({
-  baseUrl: readString(env, 'PPA_BASE_URL', 'https://localhost:4443'),
+  baseUrl: readRequiredString(env, 'PPA_BASE_URL'),
   timeoutMs: readNumber(env, 'PPA_TIMEOUT_MS', DEFAULT_PPA_TIMEOUT_MS),
   maxRetries: readNumber(env, 'PPA_MAX_RETRIES', DEFAULT_PPA_MAX_RETRIES),
   retryBaseMs: readNumber(env, 'PPA_RETRY_BASE_MS', DEFAULT_PPA_RETRY_BASE_MS),
   circuitBreakerThreshold: readNumber(env, 'PPA_CIRCUIT_BREAKER_THRESHOLD', DEFAULT_PPA_CIRCUIT_BREAKER_THRESHOLD),
   reprobeIntervalMs: readNumber(env, 'PPA_REPROBE_INTERVAL_MS', DEFAULT_PPA_REPROBE_INTERVAL_MS),
-  clientCertPath: readString(env, 'PPA_CLIENT_CERT_PATH', 'tools/ppa-stub/certs/client.crt'),
-  clientKeyPath: readString(env, 'PPA_CLIENT_KEY_PATH', 'tools/ppa-stub/certs/client.key'),
-  caCertPath: readString(env, 'PPA_CA_CERT_PATH', 'tools/ppa-stub/certs/ca.crt'),
+  clientCertPath: readRequiredString(env, 'PPA_CLIENT_CERT_PATH'),
+  clientKeyPath: readRequiredString(env, 'PPA_CLIENT_KEY_PATH'),
+  caCertPath: readRequiredString(env, 'PPA_CA_CERT_PATH'),
 });
 
-/** No default that silently points at a real key directory - `tools/dfsp-keys/store` is this repo's own local-harness directory. */
+/** No default (qa-review-findings.md F-03) - a missing value must not silently fall back to this repo's own local-harness key directory. */
 const loadJws = (env: Environment): Configuration['jws'] => ({
-  publicKeyDir: readString(env, 'JWS_PUBLIC_KEY_DIR', 'tools/dfsp-keys/store'),
+  publicKeyDir: readRequiredString(env, 'JWS_PUBLIC_KEY_DIR'),
 });
 
-/** No default that silently points at a real production secret - `tools/pii-secret/generated/local.secret` is this repo's own local-harness file. */
+/** No default (qa-review-findings.md F-03) - a missing value must not silently fall back to this repo's own local-harness secret. */
 const loadPii = (env: Environment): Configuration['pii'] => ({
-  secretPath: readString(env, 'PII_SECRET_PATH', 'tools/pii-secret/generated/local.secret'),
+  secretPath: readRequiredString(env, 'PII_SECRET_PATH'),
   maxRetries: readNumber(env, 'PII_MAX_RETRIES', DEFAULT_PII_MAX_RETRIES),
   retryBaseMs: readNumber(env, 'PII_RETRY_BASE_MS', DEFAULT_PII_RETRY_BASE_MS),
   circuitBreakerThreshold: readNumber(env, 'PII_CIRCUIT_BREAKER_THRESHOLD', DEFAULT_PII_CIRCUIT_BREAKER_THRESHOLD),
