@@ -27,6 +27,29 @@ class ControlState {
     this.revertsAt = request.forMs !== undefined ? Date.now() + request.forMs : undefined;
   }
 
+  /** Shared by `next()` below and `isFaulted()` - a fault set with `forMs` must expire for a health check the same way it expires for a business call, without a health probe itself counting as one of the `afterN` business requests that gate engagement. */
+  private refreshAutoRevert(): void {
+    if (this.revertsAt !== undefined && Date.now() >= this.revertsAt) {
+      this.mode = 'ok';
+      this.revertsAt = undefined;
+    }
+  }
+
+  /**
+   * `/health/ready`'s own read (qa-review-findings.md F-05) - a real PPA
+   * that is failing its business calls is failing its health check too, so
+   * the stub must be too, for the breaker's probe-gated reprobe to have
+   * anything real to observe. Deliberately ignores `afterN`: that field
+   * exists to let the first N business calls through before a fault
+   * engages, a business-request-counting convenience with no health-check
+   * analogue - every scenario that drives this stub sets a fault mode
+   * directly, with no `afterN`, so this stays exact for all of them.
+   */
+  isFaulted(): boolean {
+    this.refreshAutoRevert();
+    return this.mode !== 'ok';
+  }
+
   status(): ControlStatus {
     return {
       mode: this.mode,
@@ -40,11 +63,7 @@ class ControlState {
 
   /** Called once per business-endpoint request; returns the fault to apply, or `undefined` for a clean pass-through. */
   next(): { mode: FaultMode; code: number } | undefined {
-    if (this.revertsAt !== undefined && Date.now() >= this.revertsAt) {
-      this.mode = 'ok';
-      this.revertsAt = undefined;
-    }
-
+    this.refreshAutoRevert();
     this.requestCount += 1;
     if (this.mode === 'ok') return undefined;
     if (this.requestCount <= this.afterN) return undefined;

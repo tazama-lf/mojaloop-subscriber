@@ -185,6 +185,9 @@ export const createIngestionHandler =
         metrics.incrementDeliveryOutcome(result.outcome);
         return result;
       };
+      // qa-review-findings.md F-05: not wrapped with any metric of its own -
+      // a probe is a health question, not a delivery attempt.
+      const probeReady = async (): Promise<boolean> => await ppaClient.probeReady();
 
       const outcome = attemptAndRecord();
       await resolveTransient(outcome, domains, {
@@ -198,6 +201,7 @@ export const createIngestionHandler =
         metrics,
         alert,
         deliver,
+        probeReady,
         ppaRetry,
         ppaBreaker,
       });
@@ -234,12 +238,13 @@ const resolveOutcome = async (
   deps: LogDeps & {
     kafka: Pick<KafkaConnection, 'advance' | 'pause' | 'resume'>;
     deliver: Deliver;
+    probeReady: () => Promise<boolean>;
     ppaRetry: Pick<Configuration['ppa'], 'maxRetries' | 'retryBaseMs' | 'reprobeIntervalMs'>;
     ppaBreaker: PpaCircuitBreaker;
   },
 ): Promise<boolean> => {
   const { message, at, correlationId, receivedAt } = context;
-  const { kafka, logger, metrics, alert, deliver, ppaRetry, ppaBreaker } = deps;
+  const { kafka, logger, metrics, alert, deliver, probeReady, ppaRetry, ppaBreaker } = deps;
 
   if (outcome.outcome === 'forwarded') {
     // Commit only on PPA HTTP 200: `success` falls through to the normal
@@ -272,6 +277,7 @@ const resolveOutcome = async (
         metrics,
         alert,
         deliver,
+        probeReady,
         reprobeIntervalMs: ppaRetry.reprobeIntervalMs,
         breaker: ppaBreaker,
       });
@@ -357,6 +363,7 @@ interface TransientResolutionContext {
   readonly metrics: Metrics;
   readonly alert: Alert;
   readonly deliver: Deliver;
+  readonly probeReady: () => Promise<boolean>;
   readonly ppaRetry: Pick<Configuration['ppa'], 'maxRetries' | 'retryBaseMs' | 'reprobeIntervalMs'>;
   readonly ppaBreaker: PpaCircuitBreaker;
 }
@@ -409,6 +416,7 @@ const resolveTransient = async (
         metrics: ctx.metrics,
         alert: ctx.alert,
         deliver: ctx.deliver,
+        probeReady: ctx.probeReady,
         ppaRetry: ctx.ppaRetry,
         ppaBreaker: ctx.ppaBreaker,
       });
@@ -426,6 +434,7 @@ const resolveTransient = async (
       metrics: ctx.metrics,
       alert: ctx.alert,
       deliver: ctx.deliver,
+      probeReady: ctx.probeReady,
       ppaRetry: ctx.ppaRetry,
       ppaBreaker: ctx.ppaBreaker,
     },
@@ -492,6 +501,7 @@ interface TransientParkParams {
   readonly metrics: Metrics;
   readonly alert: Alert;
   readonly deliver: Deliver;
+  readonly probeReady: () => Promise<boolean>;
   readonly ppaRetry: Pick<Configuration['ppa'], 'maxRetries' | 'retryBaseMs' | 'reprobeIntervalMs'>;
   readonly ppaBreaker: PpaCircuitBreaker;
 }
@@ -544,6 +554,7 @@ const parkAndReprobeTransient = (params: TransientParkParams): void => {
     metrics,
     alert,
     deliver,
+    probeReady,
     ppaRetry,
     ppaBreaker,
   } = params;
@@ -591,6 +602,7 @@ const parkAndReprobeTransient = (params: TransientParkParams): void => {
           metrics,
           alert,
           deliver,
+          probeReady,
           ppaRetry,
           ppaBreaker,
         });
@@ -634,6 +646,7 @@ interface PpaParkParams {
   readonly metrics: Metrics;
   readonly alert: Alert;
   readonly deliver: Deliver;
+  readonly probeReady: () => Promise<boolean>;
   readonly reprobeIntervalMs: number;
   readonly breaker: PpaCircuitBreaker;
 }
@@ -656,9 +669,20 @@ interface PpaParkParams {
  * - **`breaker` is `PpaCircuitBreaker`, scoped per partition** - unlike the
  *   PII secret's and DFSP public-key store's own single process-wide
  *   instances.
+ * - **Two distinct reprobe behaviours, gated on the breaker's own tripped
+ *   state** (qa-review-findings.md F-05, core-knowledge.md §3.5's two
+ *   stages). Below threshold, a tick retries the parked event directly, as
+ *   above. At/above threshold, a tick **stops attempting the paused event
+ *   directly** and probes `/health/ready` instead; only a successful probe
+ *   earns that tick a real `deliver(envelope)` call. A failed probe counts
+ *   toward the same consecutive-failure count a failed delivery would (it
+ *   is equally evidence PPA is still down) but a *successful* probe is not
+ *   itself a breaker success - only the delivery that follows is, so
+ *   `justRecovered` still fires only on a genuine recovery.
  */
 const parkAndReprobePpa = (params: PpaParkParams): void => {
-  const { envelope, delivery, message, at, receivedAt, kafka, logger, metrics, alert, deliver, reprobeIntervalMs, breaker } = params;
+  const { envelope, delivery, message, at, receivedAt, kafka, logger, metrics, alert, deliver, probeReady, reprobeIntervalMs, breaker } =
+    params;
   const { partition } = message;
   // The envelope already carries both fields - nothing to thread through
   // separately the way `parkAndReprobeTransient` needs to.
@@ -681,6 +705,10 @@ const parkAndReprobePpa = (params: PpaParkParams): void => {
     context,
   );
   kafka.pause(partition);
+  // The breaker's own tripped state at park time, tracked locally rather than
+  // re-derived from `breaker` each tick (it has no read-only query, only
+  // transitions) - kept current below by every `recordPpaFailure` call.
+  let tripped = burstTransition.tripped;
 
   const resolvePartition = async (result: PpaResolvedResult): Promise<void> => {
     try {
@@ -710,23 +738,38 @@ const parkAndReprobePpa = (params: PpaParkParams): void => {
     kafka.resume(partition);
   };
 
+  /** One consecutive-failure record, shared by a failed probe and a still-transient delivery - both mean the same thing to the breaker. */
+  const recordPpaFailure = (): void => {
+    const failureTransition = breaker.recordFailure(partition);
+    tripped = failureTransition.tripped;
+    metrics.setPpaBreakerState(partition, failureTransition.tripped);
+    logTripIfJust(
+      failureTransition,
+      `Circuit breaker tripped for partition ${String(partition)}: ${String(failureTransition.consecutiveFailures)} consecutive PPA delivery failures - consumption paused on this partition pending recovery`,
+      logDeps,
+      context,
+    );
+  };
+
   const reprobe = async (): Promise<void> => {
     try {
-      const result = await deliver(envelope);
+      // Stage two once tripped: stop attempting the paused event directly -
+      // ask health first, and only spend a real envelope POST on a tick
+      // whose probe actually succeeded.
+      const canAttemptDelivery = !tripped || (await probeReady());
 
-      if (!isPpaTransient(result)) {
-        await resolvePartition(result);
-        return;
+      if (!canAttemptDelivery) {
+        recordPpaFailure();
+      } else {
+        const result = await deliver(envelope);
+
+        if (!isPpaTransient(result)) {
+          await resolvePartition(result);
+          return;
+        }
+
+        recordPpaFailure();
       }
-
-      const failureTransition = breaker.recordFailure(partition);
-      metrics.setPpaBreakerState(partition, failureTransition.tripped);
-      logTripIfJust(
-        failureTransition,
-        `Circuit breaker tripped for partition ${String(partition)}: ${String(failureTransition.consecutiveFailures)} consecutive PPA delivery failures - consumption paused on this partition pending recovery`,
-        logDeps,
-        context,
-      );
     } catch (err) {
       logger.error(`Unhandled failure reprobing a parked event at ${at}`, err, context);
     }

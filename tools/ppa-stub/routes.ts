@@ -74,6 +74,11 @@ export function registerHealthRoutes(app: FastifyInstance): void {
     await reply.status(200).send({ status: 'UP' });
   });
   app.get('/health/ready', async (_request, reply) => {
-    await reply.status(200).send({ status: 'UP' });
+    // Mirrors the business endpoints' own fault state (qa-review-findings.md
+    // F-05) - a real PPA that is down fails its health check the same way
+    // it fails everything else, and the breaker's probe-gated reprobe path
+    // has nothing real to distinguish "tripped" from "not" against otherwise.
+    const status = controlState.isFaulted() ? 503 : 200;
+    await reply.status(status).send({ status: status === 200 ? 'UP' : 'DOWN' });
   });
 }

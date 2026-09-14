@@ -25,4 +25,13 @@ export type PpaDeliveryResult =
 
 export interface PpaClient {
   deliver: (envelope: EventEnvelope) => Promise<PpaDeliveryResult>;
+  /**
+   * `GET` PPA's own `/health/ready` (US-PPA-01) - used once a partition's
+   * breaker has tripped (qa-review-findings.md F-05), so a parked reprobe
+   * stops POSTing full payment envelopes at a PPA already known to be down
+   * and asks a cheap health question instead. A plain boolean, not a
+   * classified `PpaDeliveryResult` - the breaker only needs "is it back",
+   * never a status/body to log.
+   */
+  probeReady: () => Promise<boolean>;
 }

@@ -22,6 +22,19 @@ export interface KafkaConfig {
  */
 export interface PpaConfig {
   baseUrl: string;
+  /**
+   * Where `GET /health/ready` is reached (qa-review-findings.md F-05) -
+   * deliberately independent of `baseUrl`, not merely a different path on
+   * it. core-knowledge.md §6.2: "mTLS required on all POST endpoints" names
+   * only the four business routes; the two GET health endpoints are not
+   * among them, and PPA's own health-check ingress is TBC pending the real
+   * environment (`environment-simulation.md` §4). Defaults to `baseUrl`
+   * (same ingress, same trust) when unset - the harness overrides this to
+   * `ppa-stub`'s own unauthenticated control port (`tools/ppa-stub/index.ts`'s
+   * documented two-listener split), which is not a production shape to copy,
+   * only the one concrete example available today.
+   */
+  healthBaseUrl: string;
   timeoutMs: number;
   maxRetries: number;
   retryBaseMs: number;

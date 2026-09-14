@@ -132,17 +132,22 @@ const loadKafka = (env: Environment): Configuration['kafka'] => {
  * The repo's own local-harness values live in `.env.template`
  * (`npm run certs:generate`), not here.
  */
-const loadPpa = (env: Environment): Configuration['ppa'] => ({
-  baseUrl: readRequiredString(env, 'PPA_BASE_URL'),
-  timeoutMs: readNumber(env, 'PPA_TIMEOUT_MS', DEFAULT_PPA_TIMEOUT_MS),
-  maxRetries: readNumber(env, 'PPA_MAX_RETRIES', DEFAULT_PPA_MAX_RETRIES),
-  retryBaseMs: readNumber(env, 'PPA_RETRY_BASE_MS', DEFAULT_PPA_RETRY_BASE_MS),
-  circuitBreakerThreshold: readNumber(env, 'PPA_CIRCUIT_BREAKER_THRESHOLD', DEFAULT_PPA_CIRCUIT_BREAKER_THRESHOLD),
-  reprobeIntervalMs: readNumber(env, 'PPA_REPROBE_INTERVAL_MS', DEFAULT_PPA_REPROBE_INTERVAL_MS),
-  clientCertPath: readRequiredString(env, 'PPA_CLIENT_CERT_PATH'),
-  clientKeyPath: readRequiredString(env, 'PPA_CLIENT_KEY_PATH'),
-  caCertPath: readRequiredString(env, 'PPA_CA_CERT_PATH'),
-});
+const loadPpa = (env: Environment): Configuration['ppa'] => {
+  const baseUrl = readRequiredString(env, 'PPA_BASE_URL');
+  return {
+    baseUrl,
+    // qa-review-findings.md F-05: independent of, and defaulting to, baseUrl - see PpaConfig's own comment for why.
+    healthBaseUrl: readString(env, 'PPA_HEALTH_BASE_URL', baseUrl),
+    timeoutMs: readNumber(env, 'PPA_TIMEOUT_MS', DEFAULT_PPA_TIMEOUT_MS),
+    maxRetries: readNumber(env, 'PPA_MAX_RETRIES', DEFAULT_PPA_MAX_RETRIES),
+    retryBaseMs: readNumber(env, 'PPA_RETRY_BASE_MS', DEFAULT_PPA_RETRY_BASE_MS),
+    circuitBreakerThreshold: readNumber(env, 'PPA_CIRCUIT_BREAKER_THRESHOLD', DEFAULT_PPA_CIRCUIT_BREAKER_THRESHOLD),
+    reprobeIntervalMs: readNumber(env, 'PPA_REPROBE_INTERVAL_MS', DEFAULT_PPA_REPROBE_INTERVAL_MS),
+    clientCertPath: readRequiredString(env, 'PPA_CLIENT_CERT_PATH'),
+    clientKeyPath: readRequiredString(env, 'PPA_CLIENT_KEY_PATH'),
+    caCertPath: readRequiredString(env, 'PPA_CA_CERT_PATH'),
+  };
+};
 
 /**
  * `publicKeyDir` has no default (qa-review-findings.md F-03) - a missing

@@ -42,8 +42,12 @@ spec:
             initialDelaySeconds: 5
             periodSeconds: 10
           resources:
-            requests: { cpu: "100m", memory: "128Mi" }
-            limits: { cpu: "500m", memory: "256Mi" }
+            # ts-node compiles TypeScript on the fly and pulls in the full
+            # node:22-bullseye toolchain - meaningfully heavier at runtime
+            # than cch-mla's own compiled, distroless image. 256Mi OOM-killed
+            # it in practice; found running this, not guessed upfront.
+            requests: { cpu: "100m", memory: "256Mi" }
+            limits: { cpu: "500m", memory: "512Mi" }
       volumes:
         - name: server-tls
           secret: { secretName: cch-ppastub-server-tls }

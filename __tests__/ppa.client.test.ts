@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 import { EventEmitter } from 'node:events';
+import * as http from 'node:http';
 import * as https from 'node:https';
 import { HttpsPpaClient } from '../src/clients/ppa.client';
 import type { Configuration } from '../src/interfaces/config.interface';
 import type { EventEnvelope } from '../src/interfaces/event-envelope.interface';
 import type { Logger } from '../src/interfaces/logger.interface';
 
+jest.mock('node:http');
 jest.mock('node:https');
 jest.mock('node:fs', () => ({ readFileSync: jest.fn(() => Buffer.from('fake-cert-material')) }));
 
@@ -29,11 +31,14 @@ class FakeSocket extends EventEmitter {}
 
 interface FakeResponse extends EventEmitter {
   statusCode: number;
+  /** `probeReady` drains via `resume()` (a plain discard, unlike `deliver`'s async-iterable read below) - Node's real `IncomingMessage` supports both. */
+  resume: jest.Mock;
 }
 
 const buildFakeResponse = (statusCode: number, body = ''): FakeResponse => {
   const res = new EventEmitter() as FakeResponse;
   res.statusCode = statusCode;
+  res.resume = jest.fn();
   // `deliver` drains `res` via `for await...of` (async-iterable protocol),
   // which Node's own `IncomingMessage` supports as a `Readable`. `EventEmitter`
   // does not implement `Symbol.asyncIterator` on its own, so it is added
@@ -84,8 +89,11 @@ const failAfterConnect = (req: FakeRequest, err: NodeJS.ErrnoException, withSecu
 
 const buildLogger = (): jest.Mocked<Logger> => ({ log: jest.fn(), warn: jest.fn(), debug: jest.fn(), error: jest.fn() });
 
-const CONFIG: Pick<Configuration['ppa'], 'baseUrl' | 'timeoutMs' | 'clientCertPath' | 'clientKeyPath' | 'caCertPath'> = {
+const CONFIG: Pick<Configuration['ppa'], 'baseUrl' | 'healthBaseUrl' | 'timeoutMs' | 'clientCertPath' | 'clientKeyPath' | 'caCertPath'> = {
   baseUrl: 'https://ppa.internal:4443',
+  // Defaults to baseUrl (qa-review-findings.md F-05) - the same host, over https, so probeReady's tests below
+  // exercise the same mocked https.request infrastructure deliver's tests already use.
+  healthBaseUrl: 'https://ppa.internal:4443',
   timeoutMs: 2000,
   clientCertPath: '/certs/client.crt',
   clientKeyPath: '/certs/client.key',
@@ -330,6 +338,103 @@ describe('HttpsPpaClient - the PpaClient port (US-MLA-06)', () => {
 
       await expect(resultPromise).resolves.toEqual({ outcome: 'network-error', reason: err.message });
       expect(jest.getTimerCount()).toBe(0);
+    });
+  });
+
+  /**
+   * `probeReady` (qa-review-findings.md F-05) - used by the tripped-breaker
+   * reprobe path once it stops POSTing full envelopes at a PPA it knows is
+   * down. Deliberately a plain boolean: unlike `deliver`, no status/body/reason
+   * is ever logged for a probe, so there is nothing to classify beyond
+   * true/false.
+   */
+  describe('probeReady (qa-review-findings.md F-05)', () => {
+    it('GETs /health/ready at healthBaseUrl (defaulting to the same host/port as baseUrl), with no body and no client certificate - only server verification (core-knowledge.md §6.2: mTLS is required on the four POST endpoints, not either GET health endpoint)', async () => {
+      const req = new FakeRequest();
+      respondWith(req, 200);
+      (https.request as jest.Mock).mockReturnValue(req);
+
+      await new HttpsPpaClient(CONFIG, buildLogger()).probeReady();
+
+      expect(https.request).toHaveBeenCalledWith(
+        expect.objectContaining({ host: 'ppa.internal', port: '4443', path: '/health/ready', method: 'GET' }),
+      );
+      const options = (https.request as jest.Mock).mock.calls[0]?.[0] as Record<string, unknown>;
+      expect(options.key).toBeUndefined();
+      expect(options.cert).toBeUndefined();
+      expect(options.ca).toBeDefined(); // server verification only
+      expect(req.write).not.toHaveBeenCalled();
+    });
+
+    it('uses plain HTTP, with no TLS options at all, when healthBaseUrl is http: - the shape a local unauthenticated control/health listener needs (tools/ppa-stub/index.ts)', async () => {
+      const req = new FakeRequest();
+      respondWith(req, 200);
+      (http.request as jest.Mock).mockReturnValue(req);
+
+      const plainHealthConfig = { ...CONFIG, healthBaseUrl: 'http://localhost:4001' };
+      await new HttpsPpaClient(plainHealthConfig, buildLogger()).probeReady();
+
+      expect(http.request).toHaveBeenCalledWith(
+        expect.objectContaining({ host: 'localhost', port: '4001', path: '/health/ready', method: 'GET' }),
+      );
+      const options = (http.request as jest.Mock).mock.calls[0]?.[0] as Record<string, unknown>;
+      expect(options.ca).toBeUndefined();
+      expect(https.request).not.toHaveBeenCalled();
+    });
+
+    it('resolves true on HTTP 200', async () => {
+      const req = new FakeRequest();
+      respondWith(req, 200);
+      (https.request as jest.Mock).mockReturnValue(req);
+
+      await expect(new HttpsPpaClient(CONFIG, buildLogger()).probeReady()).resolves.toBe(true);
+    });
+
+    it.each([503, 500, 400, 302])('resolves false on HTTP %d - anything but 200 reads as not ready', async (status) => {
+      const req = new FakeRequest();
+      respondWith(req, status);
+      (https.request as jest.Mock).mockReturnValue(req);
+
+      await expect(new HttpsPpaClient(CONFIG, buildLogger()).probeReady()).resolves.toBe(false);
+    });
+
+    it('resolves false on a transport error - PPA unreachable is exactly "not ready"', async () => {
+      const req = new FakeRequest();
+      const err = Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:4443'), { code: 'ECONNREFUSED' }) as NodeJS.ErrnoException;
+      failBeforeConnect(req, err);
+      (https.request as jest.Mock).mockReturnValue(req);
+
+      await expect(new HttpsPpaClient(CONFIG, buildLogger()).probeReady()).resolves.toBe(false);
+    });
+
+    describe('per-call timeout', () => {
+      afterEach(() => {
+        jest.useRealTimers();
+      });
+
+      it('resolves false if no response arrives before the timeout - never throws, never hangs the reprobe loop', async () => {
+        const req = new FakeRequest();
+        withAbortReproducesError(req);
+        jest.useFakeTimers();
+
+        const resultPromise = new HttpsPpaClient(CONFIG, buildLogger()).probeReady();
+        await jest.advanceTimersByTimeAsync(CONFIG.timeoutMs);
+
+        await expect(resultPromise).resolves.toBe(false);
+      });
+
+      it('clears its timer on a genuine response, not left dangling', async () => {
+        const req = new FakeRequest();
+        respondWith(req, 200);
+        (https.request as jest.Mock).mockReturnValue(req);
+        jest.useFakeTimers();
+
+        const resultPromise = new HttpsPpaClient(CONFIG, buildLogger()).probeReady();
+        await jest.advanceTimersByTimeAsync(1);
+
+        await expect(resultPromise).resolves.toBe(true);
+        expect(jest.getTimerCount()).toBe(0);
+      });
     });
   });
 });

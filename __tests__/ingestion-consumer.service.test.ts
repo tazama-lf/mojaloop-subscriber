@@ -88,9 +88,19 @@ const buildKeyStore = (): jest.Mocked<PublicKeyStore> => ({ getKey: jest.fn().mo
 const buildSecretStore = (): jest.Mocked<PiiSecretStore> => ({
   getSecret: jest.fn().mockReturnValue({ outcome: 'available', secret: Buffer.from('test-secret') }),
 });
-/** Same role again, for the PPA delivery port - real HTTP classification is `ppa.client.test.ts`'s job. Defaults to `success` so every test that does not itself exercise `plan.md` §8's offset-gate keeps its pre-Phase-5 "reaches forwarded, advances" shape unchanged. */
-const buildPpaClient = (result: PpaDeliveryResult = { outcome: 'success' }): jest.Mocked<PpaClient> => ({
+/**
+ * Same role again, for the PPA delivery port - real HTTP classification is
+ * `ppa.client.test.ts`'s job. Defaults to `success` so every test that does
+ * not itself exercise `plan.md` §8's offset-gate keeps its pre-Phase-5
+ * "reaches forwarded, advances" shape unchanged. `probeReady` defaults to
+ * `true` (qa-review-findings.md F-05) - most callers never trip the breaker
+ * at all, so it is never even consulted; tests that specifically exercise
+ * the tripped-breaker probe gate build their own `PpaClient` literal instead
+ * of this helper, the same way a specific `deliver` sequence already does.
+ */
+const buildPpaClient = (result: PpaDeliveryResult = { outcome: 'success' }, probeResult = true): jest.Mocked<PpaClient> => ({
   deliver: jest.fn().mockResolvedValue(result),
+  probeReady: jest.fn().mockResolvedValue(probeResult),
 });
 
 /** Small, fast values for the tests that actually exercise timing - `plan.md` §7.1 #1's real defaults (1s/2s/4s, 10s reprobe) would make this suite slow without changing anything the tests assert. */
@@ -632,6 +642,8 @@ describe('createIngestionHandler - the PPA delivery retry burst for a transient 
         .fn()
         .mockResolvedValueOnce({ outcome: 'server-error', status: 503, body: '' } satisfies PpaDeliveryResult)
         .mockResolvedValueOnce({ outcome: 'success' } satisfies PpaDeliveryResult),
+      // Never parks in this test - the breaker's probe gate (qa-review-findings.md F-05) never engages, so this is never called.
+      probeReady: jest.fn(),
     };
     const handler = buildForwardingHandler(ppaClient, kafka, logger);
 
@@ -667,6 +679,8 @@ describe('createIngestionHandler - the PPA delivery retry burst for a transient 
         .fn()
         .mockResolvedValueOnce({ outcome: 'server-error', status: 503, body: '' } satisfies PpaDeliveryResult)
         .mockResolvedValueOnce({ outcome: 'client-error', status: 400, body: '' } satisfies PpaDeliveryResult),
+      // Never parks in this test - the breaker's probe gate (qa-review-findings.md F-05) never engages, so this is never called.
+      probeReady: jest.fn(),
     };
     const handler = buildForwardingHandler(ppaClient, kafka, logger, buildPpaRetryConfig({ maxRetries: 5 }));
 
@@ -1551,6 +1565,96 @@ describe('createIngestionHandler - PPA delivery park, reprobe, and per-partition
     expect(alert.raiseBreakerTripAlert).toHaveBeenCalledTimes(1);
   });
 
+  describe("the breaker trip gates reprobe behaviour itself (qa-review-findings.md F-05, core-knowledge.md §3.5's two stages)", () => {
+    it('below the circuit-breaker threshold, reprobe ticks retry the parked event directly and never probe health', async () => {
+      const kafka = buildKafka();
+      const logger = buildLogger();
+      // High threshold - the park below (1 failure) plus two more failed reprobes (3 total) never reaches it.
+      const ppaBreaker = buildPpaBreaker(5);
+      const config = buildPpaRetryConfig({ maxRetries: 0, reprobeIntervalMs: 20 });
+      const ppaClient = buildPpaClient({ outcome: 'server-error', status: 503, body: '' });
+      const handler = buildForwardingHandler(ppaClient, kafka, logger, config, ppaBreaker);
+
+      const settled = handler(toMessage(findRecord(cases, 'postQuotes', 'start')));
+      await flushBurst();
+      await settled; // parks - 1 failure, breaker not tripped (threshold 5)
+
+      await jest.advanceTimersByTimeAsync(config.reprobeIntervalMs * 2);
+
+      expect(ppaClient.probeReady).not.toHaveBeenCalled();
+      // 1 initial (parking) attempt + 2 reprobe ticks, each a real deliver call - never gated.
+      expect(ppaClient.deliver).toHaveBeenCalledTimes(3);
+    });
+
+    it('once tripped, reprobe ticks probe PPA health first and never attempt a real delivery while the probe keeps failing - a probe failure counts toward the same consecutive-failure count a delivery failure would, without repeating the trip message or alert', async () => {
+      const kafka = buildKafka();
+      const logger = buildLogger();
+      const alert = buildAlert();
+      const ppaBreaker = buildPpaBreaker(2);
+      // Seed one prior failure on this partition so this record's own park is the SECOND consecutive failure,
+      // crossing the threshold immediately - the same "drive two parks on one partition" shape the remediation
+      // doc describes, without the nondeterminism of two concurrently-parked records sharing one breaker.
+      ppaBreaker.recordFailure(2);
+      const config = buildPpaRetryConfig({ maxRetries: 0, reprobeIntervalMs: 20 });
+      const ppaClient: jest.Mocked<PpaClient> = {
+        deliver: jest.fn().mockResolvedValue({ outcome: 'server-error', status: 503, body: '' } satisfies PpaDeliveryResult),
+        probeReady: jest.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(false).mockResolvedValue(true),
+      };
+      const handler = buildForwardingHandler(ppaClient, kafka, logger, config, ppaBreaker, undefined, alert);
+
+      const settled = handler(toMessage(findRecord(cases, 'postQuotes', 'start')));
+      await flushBurst();
+      await settled; // parks - this is the breaker's second consecutive failure, so it is tripped from the start
+      expect(ppaClient.deliver).toHaveBeenCalledTimes(1); // only the initial (parking) attempt - maxRetries: 0
+
+      await jest.advanceTimersByTimeAsync(config.reprobeIntervalMs);
+      expect(ppaClient.probeReady).toHaveBeenCalledTimes(1);
+      expect(ppaClient.deliver).toHaveBeenCalledTimes(1); // the failed probe earned this tick no delivery attempt
+
+      await jest.advanceTimersByTimeAsync(config.reprobeIntervalMs);
+      expect(ppaClient.probeReady).toHaveBeenCalledTimes(2);
+      expect(ppaClient.deliver).toHaveBeenCalledTimes(1); // still gated
+
+      const tripCalls = logger.error.mock.calls.filter((call) => String(call[0]).includes('Circuit breaker tripped')).length;
+      expect(tripCalls).toBe(1); // tripped once, at the park - two probe failures since then never repeat the message
+      expect(alert.raiseBreakerTripAlert).toHaveBeenCalledTimes(1);
+
+      await jest.advanceTimersByTimeAsync(config.reprobeIntervalMs);
+      expect(ppaClient.probeReady).toHaveBeenCalledTimes(3);
+      // The third probe finally succeeds - this tick earns its one real delivery attempt, which is still 503.
+      expect(ppaClient.deliver).toHaveBeenCalledTimes(2);
+      expect(kafka.advance).not.toHaveBeenCalled();
+      expect(kafka.resume).not.toHaveBeenCalled();
+    });
+
+    it('a probe success is not itself a recovery - only the delivery attempt that follows resolves the parked event, resumes the partition, and resets the breaker', async () => {
+      const kafka = buildKafka();
+      const logger = buildLogger();
+      const ppaBreaker = buildPpaBreaker(2);
+      ppaBreaker.recordFailure(2);
+      const config = buildPpaRetryConfig({ maxRetries: 0, reprobeIntervalMs: 20 });
+      const ppaClient: jest.Mocked<PpaClient> = {
+        deliver: jest
+          .fn()
+          .mockResolvedValueOnce({ outcome: 'server-error', status: 503, body: '' } satisfies PpaDeliveryResult) // the parking attempt
+          .mockResolvedValue({ outcome: 'success' } satisfies PpaDeliveryResult), // the attempt the successful probe below earns
+        probeReady: jest.fn().mockResolvedValue(true),
+      };
+      const handler = buildForwardingHandler(ppaClient, kafka, logger, config, ppaBreaker);
+
+      const settled = handler(toMessage(findRecord(cases, 'postQuotes', 'start')));
+      await flushBurst();
+      await settled;
+
+      await jest.advanceTimersByTimeAsync(config.reprobeIntervalMs);
+
+      expect(ppaClient.probeReady).toHaveBeenCalledTimes(1);
+      expect(ppaClient.deliver).toHaveBeenCalledTimes(2);
+      expect(kafka.advance).toHaveBeenCalledWith(2, '76316');
+      expect(kafka.resume).toHaveBeenCalledWith(2);
+    });
+  });
+
   it('a parked event recovers on a later reprobe - advances its own offset, resumes the partition, resets the breaker, logs Forwarded', async () => {
     const kafka = buildKafka();
     const logger = buildLogger();
@@ -1564,6 +1668,8 @@ describe('createIngestionHandler - PPA delivery park, reprobe, and per-partition
         .mockResolvedValueOnce({ outcome: 'server-error', status: 503, body: '' } satisfies PpaDeliveryResult)
         .mockResolvedValueOnce({ outcome: 'server-error', status: 503, body: '' } satisfies PpaDeliveryResult)
         .mockResolvedValue({ outcome: 'success' } satisfies PpaDeliveryResult),
+      // threshold 1 - already tripped the moment the burst parks, so the very next tick probes first (qa-review-findings.md F-05); this test is about recovery detection, not the probe gate itself, so the probe always succeeds.
+      probeReady: jest.fn().mockResolvedValue(true),
     };
     const handler = buildForwardingHandler(ppaClient, kafka, logger, config, ppaBreaker);
 
@@ -1593,6 +1699,8 @@ describe('createIngestionHandler - PPA delivery park, reprobe, and per-partition
         .mockResolvedValueOnce({ outcome: 'server-error', status: 503, body: '' } satisfies PpaDeliveryResult)
         .mockResolvedValueOnce({ outcome: 'server-error', status: 503, body: '' } satisfies PpaDeliveryResult)
         .mockResolvedValue({ outcome: 'client-error', status: 400, body: '' } satisfies PpaDeliveryResult),
+      // threshold 1 - already tripped the moment the burst parks (qa-review-findings.md F-05); the probe always succeeds so the tick proceeds to deliver.
+      probeReady: jest.fn().mockResolvedValue(true),
     };
     const handler = buildForwardingHandler(ppaClient, kafka, logger, config, ppaBreaker);
 
@@ -1625,6 +1733,8 @@ describe('createIngestionHandler - PPA delivery park, reprobe, and per-partition
         .mockResolvedValueOnce({ outcome: 'server-error', status: 503, body: '' } satisfies PpaDeliveryResult)
         .mockResolvedValueOnce({ outcome: 'server-error', status: 503, body: '' } satisfies PpaDeliveryResult)
         .mockResolvedValue({ outcome: 'success' } satisfies PpaDeliveryResult),
+      // Default breaker threshold (5) is never reached in this test - never tripped, so never called.
+      probeReady: jest.fn(),
     };
     const handler = buildForwardingHandler(ppaClient, kafka, logger, config);
 
@@ -1659,6 +1769,8 @@ describe('createIngestionHandler - PPA delivery park, reprobe, and per-partition
         .mockResolvedValueOnce({ outcome: 'server-error', status: 503, body: '' } satisfies PpaDeliveryResult) // burst exhausts, parks
         .mockRejectedValueOnce(new Error('boom')) // first reprobe throws
         .mockResolvedValue({ outcome: 'success' } satisfies PpaDeliveryResult), // every reprobe after that recovers
+      // Default breaker threshold (5) is never reached in this test - never tripped, so never called.
+      probeReady: jest.fn(),
     };
     const handler = buildForwardingHandler(ppaClient, kafka, logger, config);
 
@@ -1936,6 +2048,8 @@ describe('createIngestionHandler - metrics (plan.md §9)', () => {
         .fn()
         .mockResolvedValueOnce({ outcome: 'server-error', status: 503, body: '' } satisfies PpaDeliveryResult)
         .mockResolvedValueOnce({ outcome: 'success' } satisfies PpaDeliveryResult),
+      // Recovers within the burst - never parks, so the probe gate (qa-review-findings.md F-05) never engages.
+      probeReady: jest.fn(),
     };
     const handler = buildForwardingHandler(ppaClient, kafka, logger, buildPpaRetryConfig(), buildPpaBreaker(), metrics);
 

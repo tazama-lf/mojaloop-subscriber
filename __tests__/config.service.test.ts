@@ -63,6 +63,8 @@ describe('loadConfiguration', () => {
 
       expect(ppa).toEqual({
         baseUrl: 'https://localhost:4443',
+        // Defaults to baseUrl when unset (qa-review-findings.md F-05).
+        healthBaseUrl: 'https://localhost:4443',
         timeoutMs: 2000,
         maxRetries: 3,
         retryBaseMs: 1000,
@@ -135,6 +137,7 @@ describe('loadConfiguration', () => {
         KAFKA_CLIENT_ID: 'mla-client',
         KAFKA_FROM_BEGINNING: 'true',
         PPA_BASE_URL: 'https://ppa.internal:8443',
+        PPA_HEALTH_BASE_URL: 'http://ppa-health.internal:8080',
         PPA_TIMEOUT_MS: '2500',
         PPA_MAX_RETRIES: '5',
         PPA_RETRY_BASE_MS: '250',
@@ -167,6 +170,7 @@ describe('loadConfiguration', () => {
       expect(config.kafka.fromBeginning).toBe(true);
       expect(config.kafka.lagPollIntervalMs).toBe(5000);
       expect(config.ppa.baseUrl).toBe('https://ppa.internal:8443');
+      expect(config.ppa.healthBaseUrl).toBe('http://ppa-health.internal:8080');
       expect(config.ppa.timeoutMs).toBe(2500);
       expect(config.ppa.maxRetries).toBe(5);
       expect(config.ppa.retryBaseMs).toBe(250);
