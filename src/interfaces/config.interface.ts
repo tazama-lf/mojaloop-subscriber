@@ -56,6 +56,14 @@ export interface JwsConfig {
   circuitBreakerThreshold: number;
   /** How often a parked event is reprobed once the initial retry burst is exhausted. */
   reprobeIntervalMs: number;
+  /**
+   * How often `FilePublicKeyStoreClient` retries attaching its directory
+   * watch after a failed attempt (e.g. `publicKeyDir` not existing yet at
+   * boot) - without this, a directory that appears after the process has
+   * already started never self-heals short of a restart (qa-review-findings.md
+   * F-01 follow-on, found during that finding's live verification).
+   */
+  watchRetryIntervalMs: number;
 }
 
 /**

@@ -91,6 +91,7 @@ describe('loadConfiguration', () => {
         retryBaseMs: 1000,
         circuitBreakerThreshold: 5,
         reprobeIntervalMs: 10_000,
+        watchRetryIntervalMs: 10_000,
       });
     });
 
@@ -147,6 +148,7 @@ describe('loadConfiguration', () => {
         JWS_RETRY_BASE_MS: '750',
         JWS_CIRCUIT_BREAKER_THRESHOLD: '9',
         JWS_REPROBE_INTERVAL_MS: '45000',
+        JWS_WATCH_RETRY_INTERVAL_MS: '20000',
         PII_SECRET_PATH: '/mnt/secrets/pii.key',
         PII_MAX_RETRIES: '4',
         PII_RETRY_BASE_MS: '500',
@@ -178,6 +180,7 @@ describe('loadConfiguration', () => {
       expect(config.jws.retryBaseMs).toBe(750);
       expect(config.jws.circuitBreakerThreshold).toBe(9);
       expect(config.jws.reprobeIntervalMs).toBe(45_000);
+      expect(config.jws.watchRetryIntervalMs).toBe(20_000);
       expect(config.pii.secretPath).toBe('/mnt/secrets/pii.key');
       expect(config.pii.maxRetries).toBe(4);
       expect(config.pii.retryBaseMs).toBe(500);

@@ -49,6 +49,8 @@ export default defineConfig([
       '@typescript-eslint/strict-boolean-expressions': 'off',
       '@stylistic/quotes': ['error', 'single'],
       complexity: ['warn', { max: 15 }],
+      // eslint-config-love's default is 450 (base 300 + 150); raised to 600.
+      'max-lines': ['error', { max: 600, skipBlankLines: true, skipComments: true }],
       'no-console': 'error',
       'no-unneeded-ternary': 'off',
       /* eslint-comments are bundled with eslint-config-love but they are using the unmaintained plugin. Replaced with @eslint-community/eslint-plugin-eslint-comments */

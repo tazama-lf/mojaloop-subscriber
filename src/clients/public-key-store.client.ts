@@ -13,19 +13,46 @@ const FILENAME_START = 0;
 export class FilePublicKeyStoreClient implements PublicKeyStore {
   private keys = new Map<string, string>();
   private loadError: string | undefined;
-  private readonly watcher: FSWatcher | undefined;
+  private watcher: FSWatcher | undefined;
+  private watchRetryTimer: ReturnType<typeof setInterval> | undefined;
 
   constructor(
     private readonly directory: string,
     private readonly logger: Logger,
+    private readonly watchRetryIntervalMs: number,
   ) {
     this.reload();
+    this.attachWatch();
+  }
+
+  /**
+   * `fs.watch` throws synchronously - typically `ENOENT` - when `directory`
+   * does not exist yet, a real condition if the key volume mounts after this
+   * process has already started. A failed attach used to be permanent: with
+   * no watch ever attached, nothing ever calls `reload()` again, so a park
+   * that begins from "directory missing at boot" reprobed forever with no
+   * way to self-heal short of a restart (qa-review-findings.md F-01
+   * follow-on, found during that finding's live verification). This retries
+   * the attach on an interval until it succeeds, then reloads immediately -
+   * the directory may already have keys in it by the time the watch
+   * finally attaches, and those keys should not wait for the next
+   * filesystem event to be picked up.
+   */
+  private attachWatch(): void {
     try {
       this.watcher = watch(this.directory, { persistent: false }, () => {
         this.reload();
       });
+      if (this.watchRetryTimer !== undefined) {
+        clearInterval(this.watchRetryTimer);
+        this.watchRetryTimer = undefined;
+        this.reload();
+      }
     } catch (err) {
       this.logger.warn(`Public-key directory watch failed for ${this.directory}: ${String(err)}`, { serviceOperation: 'jws' });
+      this.watchRetryTimer ??= setInterval(() => {
+        this.attachWatch();
+      }, this.watchRetryIntervalMs);
     }
   }
 
@@ -65,6 +92,10 @@ export class FilePublicKeyStoreClient implements PublicKeyStore {
   }
 
   close(): void {
+    if (this.watchRetryTimer !== undefined) {
+      clearInterval(this.watchRetryTimer);
+      this.watchRetryTimer = undefined;
+    }
     this.watcher?.close();
   }
 }
