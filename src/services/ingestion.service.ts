@@ -7,24 +7,9 @@ import type { AuditRecordBody } from '../interfaces/audit-record.interface';
 import type { EventType } from '../interfaces/event-envelope.interface';
 
 /**
- * Phase 2's per-record decision - each step delegates to a named helper,
- * never reimplemented here:
- *
- * ```
- * parse ──▶ FX-quote-rejection check ──▶ canonical selection ──▶
- *   classification ──▶ payload selection ──▶ forwarded
- * ```
- *
- * **Ordering is load-bearing, not stylistic:**
- * - FX-quote rejection must be checked *before* canonical selection - it has
- *   no `operation` tag and would otherwise silently read as an ordinary
- *   non-canonical skip.
- * - Classification must run *after* canonical selection - it assumes a
- *   record has already been selected as the one to act on.
- *
- * This function stops exactly where Phase 2 stops: at a selected payload and
- * a resolved `eventType`, ready for envelope construction - it builds no
- * envelope and calls no PPA client.
+ * Ordering is load-bearing: FX-quote rejection must be checked before canonical selection (it has
+ * no `operation` tag and would otherwise read as an ordinary non-canonical skip), and
+ * classification must run after (it assumes a record has already been selected).
  */
 
 /** Five, and only five, reasons a record is not forwarded. `'egress'` is the coarse name for "failed canonical selection" - it covers every non-canonical half of a double-written step, not literally only the `egress` action value. */

@@ -7,15 +7,8 @@ import type { Logger } from '../interfaces/logger.interface';
 import type { Metrics } from '../interfaces/metrics.interface';
 
 /**
- * kafkajs ships no compression codecs of its own beyond GZIP - Snappy, LZ4
- * and ZSTD are "pluggable" by design (its own README). `topic-event-audit`
- * producers compress with LZ4 (found running this against a real Mojaloop
- * switch's Kafka broker, not assumed - docs/deployment/local-deployment.md):
- * with no codec registered, every fetch containing an LZ4-compressed batch
- * throws `KafkaJSNotImplemented` and crashes the consumer outright, not just
- * one message. Registered once, at module load, before any Kafka/Consumer
- * instance is constructed - CompressionCodecs is a process-wide registry, so
- * this must happen exactly once, here, not per-instance.
+ * `topic-event-audit` producers compress with LZ4, which kafkajs does not ship a codec for -
+ * unregistered, every fetch containing an LZ4 batch throws and crashes the consumer outright.
  */
 CompressionCodecs[CompressionTypes.LZ4] = lz4Codec;
 
@@ -23,13 +16,7 @@ const NEXT_OFFSET = 1n;
 const NO_COMMITTED_OFFSET = '-1';
 const NO_LAG = 0;
 
-/**
- * kafkajs types a header value as `Buffer | string | Array<Buffer | string> |
- * undefined`. Every capture replayed through `capture-feeder` writes flat
- * string headers (`tools/capture-feeder/build-message.ts`), so the array case
- * is not something this topic has ever produced - handled defensively by
- * taking the first entry rather than left to throw.
- */
+/** The array case is not something this topic has ever produced - handled defensively by taking the first entry rather than left to throw. */
 function headerToString(value: Buffer | string | Array<Buffer | string> | undefined): string | undefined {
   if (value === undefined) return undefined;
   const scalar = Array.isArray(value) ? value[0] : value;
@@ -64,10 +51,7 @@ export class KafkaClient implements KafkaConnection {
     });
     this.consumer = this.kafka.consumer({
       groupId: config.groupId,
-      // qa-review-findings.md F-07: explicit rather than left at kafkajs's
-      // own default - `config.service.ts`'s `loadConfiguration` validates
-      // the retry/timeout settings that can block `eachMessage` against
-      // this exact value, so the two must not silently diverge.
+      // Explicit rather than left at kafkajs's own default - loadConfiguration validates retry/timeout settings against this exact value.
       sessionTimeout: config.sessionTimeoutMs,
     } satisfies ConsumerConfig);
     this.admin = this.kafka.admin();
@@ -110,11 +94,7 @@ export class KafkaClient implements KafkaConnection {
   async run(onMessage: MessageHandler): Promise<void> {
     await this.consumer.run({
       autoCommit: false,
-      // qa-review-findings.md F-08: kafkajs's own default is 1, which means
-      // the `await` inside `eachMessage` for a retry burst on one partition
-      // blocks every other partition on this instance too. kafkajs still
-      // processes one message at a time *within* a partition, so raising
-      // this changes nothing about per-partition ordering.
+      // kafkajs's own default is 1, which blocks every other partition on a retry burst; raising this changes nothing about per-partition ordering.
       partitionsConsumedConcurrently: this.partitionsConsumedConcurrently,
       eachMessage: async (payload) => {
         const { partition, message } = payload;
@@ -125,14 +105,7 @@ export class KafkaClient implements KafkaConnection {
           value: message.value?.toString() ?? null,
           headers: Object.fromEntries(Object.entries(message.headers ?? {}).map(([key, value]) => [key, headerToString(value)])),
           timestamp: message.timestamp,
-          // qa-review-findings.md F-08: surfaced so a blocking retry burst
-          // (`ingestion-consumer.service.ts`'s own `runTransientRetryBurst`/
-          // `runPpaRetryBurst`) can heartbeat mid-burst rather than relying
-          // solely on the session-timeout margin `config.service.ts`'s
-          // cross-field invariant (F-07) computes. Called through `payload`
-          // rather than a destructured reference - kafkajs types `heartbeat`
-          // as a method, and extracting it unbound risks losing its `this`
-          // even though this particular implementation happens not to need one.
+          // Surfaced so a blocking retry burst can heartbeat mid-burst. Called through `payload`, not destructured - kafkajs types `heartbeat` as a method and extracting it unbound risks losing `this`.
           heartbeat: async () => {
             await payload.heartbeat();
           },

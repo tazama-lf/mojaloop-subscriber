@@ -25,25 +25,9 @@ interface ParkState {
 }
 
 /**
- * Process-local bookkeeping of which partitions are currently parked (offset
- * withheld pending JWS/PII/PPA recovery) and when each one's reprobe loop
- * last actually started a tick - the same category of operational state as
- * the circuit breakers (`circuit-breaker.service.ts`,
- * `ppa-circuit-breaker.service.ts`), not the cross-replica state
- * `engineering-rules.md` §7 forbids.
- *
- * Exists so `park-watchdog.service.ts` can tell a partition with a live
- * reprobe loop apart from one whose loop has gone silent - both look
- * identical on `mla_partition_paused` alone (qa-review-findings.md F-10).
- * One partition is parked by exactly one mechanism at a time (`kafka.pause`
- * itself only has one caller per partition at once), so `register` for a new
- * `kind` on an already-parked partition is a legitimate hand-off - PII/JWS
- * recovering into a still-failing PPA delivery, for instance - not a bug;
- * the old entry is simply replaced.
- *
- * Does no I/O and holds no logger - a pure map, built once at the
- * composition root and injected, never a module-level singleton, the same
- * discipline `circuit-breaker.service.ts` documents for itself.
+ * Process-local bookkeeping of which partitions are parked and when each one's reprobe loop last
+ * ticked, so `park-watchdog.service.ts` can tell a live loop apart from a silent one. `register`
+ * for a new `kind` on an already-parked partition is a legitimate hand-off, not a bug.
  */
 export class ParkRegistry {
   private readonly parks = new Map<number, ParkState>();

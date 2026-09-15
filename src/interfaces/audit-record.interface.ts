@@ -1,10 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/**
- * The parsed JSON body of one `topic-event-audit` Kafka record - `value.payload`.
- * `partition`/`offset`/`timestamp` are Kafka transport metadata, delivered
- * separately, never part of this body.
- */
+/** The parsed JSON body of one `topic-event-audit` Kafka record. `partition`/`offset`/`timestamp` are transport metadata, delivered separately. */
 
 /** One action ("half") of a logical step. Not every operation is written under both. */
 export type RecordAction = 'start' | 'egress';
@@ -26,11 +22,7 @@ export interface AuditRecordBody {
     event: { action: RecordAction };
     trace: {
       traceId: string;
-      /**
-       * Deliberately optional throughout - a confirmed FX-quote rejection
-       * carries no `operation` tag at all, and the four per-`eventType` id
-       * tags are genuinely absent on records that don't carry them.
-       */
+      /** Deliberately optional throughout - a confirmed FX-quote rejection carries no `operation` tag at all. */
       tags: Record<string, string | undefined> & {
         operation?: string;
         httpMethod?: string;

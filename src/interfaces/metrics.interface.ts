@@ -1,11 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/**
- * The metrics port. Named methods, not a generic `increment(name, labels)`
- * dispatch - each method corresponds to exactly one metric this codebase
- * actually emits; the adapter (`clients/metrics.client.ts`) is the only
- * place a `prom-client` metric name is spelled out.
- */
+/** Named methods, not a generic `increment(name, labels)` dispatch - `clients/metrics.client.ts` is the only place a `prom-client` metric name is spelled out. */
 export interface Metrics {
   /** Phase 2's own five skip reasons - structural, never alerted. */
   incrementSkip: (reason: string) => void;
@@ -13,7 +8,7 @@ export interface Metrics {
   incrementRejection: (reason: string) => void;
   /** One occurrence per `pii-secret-unavailable` result - a count of attempts, not only terminal failures. */
   incrementTokenizationFailure: () => void;
-  /** One occurrence per `key-source-unavailable` result - a count of attempts, not only terminal failures (qa-review-findings.md F-01, mirroring `incrementTokenizationFailure`'s own cadence). */
+  /** One occurrence per `key-source-unavailable` result - a count of attempts, not only terminal failures. */
   incrementKeyStoreUnavailable: () => void;
   /** A schema-valid envelope actually forwarded to PPA and durably delivered (HTTP 200) - the pipeline's own throughput signal. */
   incrementForwarded: (eventType: string) => void;
@@ -21,13 +16,13 @@ export interface Metrics {
   incrementDeliveryOutcome: (outcome: string) => void;
   /** The PII secret's own process-wide breaker - one gauge, no labels, `true` while tripped. */
   setPiiBreakerState: (open: boolean) => void;
-  /** The DFSP public-key store's own process-wide breaker (qa-review-findings.md F-01) - same shape as `setPiiBreakerState`, a genuinely independent domain. */
+  /** The DFSP public-key store's own process-wide breaker - same shape as `setPiiBreakerState`, a genuinely independent domain. */
   setJwsBreakerState: (open: boolean) => void;
   /** PPA's own per-partition breaker - one series per partition, not a single flattened boolean. */
   setPpaBreakerState: (partition: number, open: boolean) => void;
   /** Current pause state of one partition. */
   setPartitionPaused: (partition: number, paused: boolean) => void;
-  /** How long a partition has been parked, in seconds - a growing number while parked (qa-review-findings.md F-10), not a flat 1 the way `setPartitionPaused` alone reads. */
+  /** How long a partition has been parked, in seconds - a growing number, not a flat 1 the way `setPartitionPaused` alone reads. */
   setParkAgeSeconds: (partition: number, seconds: number) => void;
   /** Removes the park-age series once a partition resumes - a park that no longer exists should not linger in `/metrics`. */
   clearParkAgeSeconds: (partition: number) => void;

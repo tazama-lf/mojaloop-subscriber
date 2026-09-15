@@ -3,11 +3,7 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import type { HealthProvider } from '../interfaces/health.interface';
 import type { Metrics } from '../interfaces/metrics.interface';
 
-/**
- * The HTTP surface exists for liveness/readiness probes and the
- * Prometheus-compatible `/metrics` scrape endpoint 
- * all payment traffic still arrives over Kafka, never HTTP.
- */
+/** HTTP surface is for liveness/readiness probes and `/metrics` only - payment traffic still arrives over Kafka, never HTTP. */
 
 const HTTP_OK = 200;
 const HTTP_SERVICE_UNAVAILABLE = 503;

@@ -4,14 +4,7 @@ import type { AlertConfig } from '../interfaces/config.interface';
 import type { Logger, LogContext } from '../interfaces/logger.interface';
 import type { Metrics } from '../interfaces/metrics.interface';
 
-/**
- * The only module in this codebase that ever calls `fetch` for an alert
- * webhook 
- *
- * Webhook delivery is fire-and-forget and never throws into the caller.
- * An alert about a downstream outage must never itself become a reason the
- * pipeline stalls 
- */
+/** Webhook delivery is fire-and-forget and never throws into the caller - an alert about a downstream outage must never itself stall the pipeline. */
 export class WebhookAlertClient implements Alert {
   constructor(
     private readonly config: AlertConfig,
@@ -52,13 +45,7 @@ export class WebhookAlertClient implements Alert {
     this.deliverToWebhook(type, severity, message, context);
   }
 
-  /**
-   * Not `await`ed by any caller - deliberately. A `raise*` call happens
-   * inline on the pipeline's own hot path (a signature check, a breaker
-   * transition); blocking it on an outbound HTTP call to a destination this
-   * codebase does not control would make the alert mechanism itself a new
-   * failure mode. 
-   */
+  /** Not `await`ed by any caller - `raise*` runs on the pipeline's hot path, and blocking on an outbound HTTP call would make alerting itself a new failure mode. */
   private deliverToWebhook(type: string, severity: AlertSeverity, message: string, context: LogContext): void {
     const { webhookUrl, webhookTimeoutMs } = this.config;
     if (webhookUrl === undefined) return;

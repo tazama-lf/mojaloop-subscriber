@@ -2,18 +2,9 @@
 import type { AuditRecordBody, RecordAction } from '../interfaces/audit-record.interface';
 
 /**
- * Canonical-record selection. The audit topic is not uniformly
- * double-written `start`/`egress` per logical step, so a blanket "keep
- * `start`, discard `egress`" filter drops real events - some operations
- * exist only as `egress`, and `prepareTransfer`'s `egress` half is
- * overloaded: on the happy path it's a harmless duplicate, on a rejected
- * transfer it's the leg's terminal record instead.
- *
- * **Call `isFxQuoteRejection` before `isCanonicalRecord`, not after.** An
- * FX-quote rejection has no `operation` tag, so it always reads as "not
- * canonical" to the table lookup below - correct for "do not forward", but
- * it must stay distinguishable in logs/metrics from an ordinary discarded
- * duplicate.
+ * Not a blanket "keep `start`, discard `egress`" filter - some operations exist only as `egress`,
+ * and `prepareTransfer`'s `egress` half is a harmless duplicate on the happy path but the leg's
+ * terminal record on a rejection.
  */
 
 /** The one action to act on for each `operation`. An operation with no row here is never canonical, for either of its `start`/`egress` halves. */
@@ -35,12 +26,7 @@ const CANONICAL_ACTION_BY_OPERATION: Readonly<Partial<Record<string, RecordActio
 /** A normal `prepareTransfer` body's hallmark field - the one `isTransferRejection` checks is *absent*. */
 const NORMAL_TRANSFER_FIELD = 'ilpPacket';
 
-/**
- * Detects the transfer-prepare rejection shape. The payload shape is the
- * signal - `StsRsnInf` present and the normal transfer fields absent -
- * deliberately not the `/error` URL suffix the record also carries: a URL
- * string is composed upstream and could change without notice.
- */
+/** Payload shape is the signal (`StsRsnInf` present, normal transfer fields absent), not the `/error` URL suffix - a URL string could change without notice. */
 export const isTransferRejection = (record: AuditRecordBody): boolean => {
   const txInfAndSts = record.content.payload?.TxInfAndSts as Record<string, unknown> | undefined;
   const hasRejectionShape = txInfAndSts?.StsRsnInf !== undefined;
@@ -48,13 +34,7 @@ export const isTransferRejection = (record: AuditRecordBody): boolean => {
   return hasRejectionShape && !hasNormalTransferField;
 };
 
-/**
- * Detects the FX-quote rejection shape - the same rejection payload
- * `isTransferRejection` checks for, but on a record with no `operation` tag
- * at all. Never forwarded (nothing was ever submitted downstream to close
- * out); exists to fix *visibility* - this must be counted/logged distinctly,
- * never identically to an unremarkable non-canonical skip.
- */
+/** Same rejection payload as `isTransferRejection`, but with no `operation` tag - exists so it's counted/logged distinctly, not as an unremarkable non-canonical skip. */
 export const isFxQuoteRejection = (record: AuditRecordBody): boolean =>
   record.metadata.trace.tags.operation === undefined && isTransferRejection(record);
 

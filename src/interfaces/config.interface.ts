@@ -12,50 +12,16 @@ export interface KafkaConfig {
   auditTopic: string;
   /** How often `KafkaClient` polls the broker's admin API for the per-partition `mla_consumer_lag` gauge. */
   lagPollIntervalMs: number;
-  /**
-   * Passed to kafkajs's `consumer({ sessionTimeout })` explicitly rather than
-   * left at its own default (qa-review-findings.md F-07) - the retry/breaker
-   * settings below (`PpaConfig`/`PiiConfig`/`JwsConfig`) can block `eachMessage`
-   * for real time, and whether that risks a broker-side eviction depends on
-   * this value being known, not assumed. `loadConfiguration` refuses to start
-   * if the worst-case blocking time it computes from those settings would
-   * exceed this.
-   */
+  /** `loadConfiguration` refuses to start if the worst-case retry/breaker blocking time it computes would exceed this. */
   sessionTimeoutMs: number;
-  /**
-   * Passed to kafkajs's `consumer.run({ partitionsConsumedConcurrently })`
-   * (qa-review-findings.md F-08) - kafkajs's own default of 1 means the
-   * `await` inside `eachMessage` for a retry burst on one partition blocks
-   * every other partition too, coupling unrelated corridors' latency to
-   * whichever one happens to be having a transient PPA/PII/JWS problem.
-   * kafkajs still processes one message at a time *within* a partition, so
-   * raising this changes nothing about per-partition ordering. N6: the
-   * topic's real partition count is CCH's to state, not a value this
-   * codebase should guess or hardcode from.
-   */
+  /** kafkajs's own default of 1 blocks every other partition on a retry burst; raising this changes nothing about per-partition ordering. */
   partitionsConsumedConcurrently: number;
 }
 
-/**
- * Delivery configuration. `baseUrl` is a single stable service name/load-balancer
- * address - never an individual replica. The three cert paths are MLA's own
- * mTLS identity for talking to PPA; no default here points at a real
- * production location, only at this repo's own local-harness certs.
- */
+/** `baseUrl` is a single stable service name/load-balancer address, never an individual replica. No default points at a real production location. */
 export interface PpaConfig {
   baseUrl: string;
-  /**
-   * Where `GET /health/ready` is reached (qa-review-findings.md F-05) -
-   * deliberately independent of `baseUrl`, not merely a different path on
-   * it. core-knowledge.md §6.2: "mTLS required on all POST endpoints" names
-   * only the four business routes; the two GET health endpoints are not
-   * among them, and PPA's own health-check ingress is TBC pending the real
-   * environment (`environment-simulation.md` §4). Defaults to `baseUrl`
-   * (same ingress, same trust) when unset - the harness overrides this to
-   * `ppa-stub`'s own unauthenticated control port (`tools/ppa-stub/index.ts`'s
-   * documented two-listener split), which is not a production shape to copy,
-   * only the one concrete example available today.
-   */
+  /** Where `GET /health/ready` is reached - independent of `baseUrl` since health endpoints don't require mTLS. Defaults to `baseUrl` when unset. */
   healthBaseUrl: string;
   timeoutMs: number;
   maxRetries: number;
@@ -71,16 +37,7 @@ export interface PpaConfig {
   caCertPath: string;
 }
 
-/**
- * A directory of `<dfspId>.pem` files, watched for changes so adding a key
- * never requires a restart (`public-key-store.client.ts`).
- *
- * The four retry/breaker fields below treat a key-store outage as transient
- * (retry, park, feed a breaker) rather than a permanent per-event rejection
- * (qa-review-findings.md F-01) - the same local-dependency-outage shape
- * `PiiConfig`'s own four fields already give the PII secret, configured
- * independently (N6) even though the shipped defaults mirror them.
- */
+/** A directory of `<dfspId>.pem` files, watched for changes so adding a key never requires a restart. */
 export interface JwsConfig {
   publicKeyDir: string;
   /** Retries after the initial attempt before an event is parked. Mirrors `PiiConfig.maxRetries`'s own default (3). */
@@ -91,34 +48,13 @@ export interface JwsConfig {
   circuitBreakerThreshold: number;
   /** How often a parked event is reprobed once the initial retry burst is exhausted. */
   reprobeIntervalMs: number;
-  /**
-   * How often `FilePublicKeyStoreClient` retries attaching its directory
-   * watch after a failed attempt (e.g. `publicKeyDir` not existing yet at
-   * boot) - without this, a directory that appears after the process has
-   * already started never self-heals short of a restart (qa-review-findings.md
-   * F-01 follow-on, found during that finding's live verification).
-   */
+  /** How often the client retries attaching its directory watch after a failed attempt - without this, a directory appearing later never self-heals short of a restart. */
   watchRetryIntervalMs: number;
-  /**
-   * How long `FilePublicKeyStoreClient` waits after the *last* directory
-   * watch event before reloading, coalescing a burst of filesystem events
-   * (a multi-file key rotation, or even a single large `cp`) into one
-   * reload that runs after the writes have settled (qa-review-findings.md
-   * F-06). Without this, `reload()` can run mid-write and read a truncated
-   * PEM.
-   */
+  /** How long the client waits after the last watch event before reloading, coalescing a burst of filesystem events so `reload()` never reads a truncated PEM mid-write. */
   reloadDebounceMs: number;
 }
 
-/**
- * Loaded once, when the service starts, from a securely mounted location.
- * One file, not a watched directory - see `pii-secret.client.ts` for why
- * this doesn't mirror `JwsConfig`'s hot-reload.
- *
- * The retry/breaker fields below treat a tokenization failure as transient
- * (retry, park, feed a breaker), configured independently from `PpaConfig`'s
- * own fields even though the shipped defaults mirror them.
- */
+/** Loaded once at service start from a securely mounted location - one file, not a watched directory like `JwsConfig`'s hot-reload. */
 export interface PiiConfig {
   secretPath: string;
   /** Retries after the initial attempt before an event is parked. */
@@ -131,11 +67,7 @@ export interface PiiConfig {
   reprobeIntervalMs: number;
 }
 
-/**
- * The sink is deliberately configurable, not a hardcoded destination. The
- * metrics-based path is always active regardless of this config; `webhookUrl`
- * is a second, optional direct-notification sink, unset by default.
- */
+/** The metrics-based path is always active regardless of this config; `webhookUrl` is a second, optional direct-notification sink. */
 export interface AlertConfig {
   webhookUrl?: string;
   webhookTimeoutMs: number;

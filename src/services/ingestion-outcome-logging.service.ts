@@ -9,14 +9,7 @@ import type { Logger, LogContext } from '../interfaces/logger.interface';
 import type { Metrics } from '../interfaces/metrics.interface';
 import type { PpaDeliveryResult } from '../interfaces/ppa.interface';
 
-/**
- * The "how a resolved outcome is logged, metered and alerted" half of
- * `ingestion-consumer.service.ts`'s own work, split out once that file grew
- * past a comfortable size. This module owns the leaf dispatch - given an
- * already-decided outcome, what line(s), which metric, and which alert - not
- * the retry/park/breaker orchestration that decides the outcome, which stays
- * in `ingestion-consumer.service.ts`.
- */
+/** Leaf dispatch only - given an already-decided outcome, logs/meters/alerts it; retry/park/breaker orchestration stays in `ingestion-consumer.service.ts`. */
 
 /** `logger` + `metrics` + `alert` bundled, the trio nearly every function below needs. Not every function calls `alert` - structural skips deliberately never do. */
 export interface LogDeps {
@@ -35,17 +28,7 @@ export const logTripIfJust = (transition: FailureTransition, message: string, de
   }
 };
 
-/**
- * Phase 2's own five reasons. `outcome.detail` is interpolated with no
- * fallback - both of `processRecord`'s own construction sites for
- * `'unreadable'` set `detail` unconditionally.
- *
- * **No `eventType` here, deliberately** - every reason handled fires before
- * classification ever resolves one.
- *
- * Every reason increments `mla_skipped_total{reason}` unconditionally,
- * including the debug-level structural skips (`egress`/`party-lookup`).
- */
+/** No `eventType` here, deliberately - every reason handled fires before classification ever resolves one. */
 const logIngestionSkip = (outcome: SkippedOutcome, at: string, correlationId: string, deps: LogDeps): void => {
   const { logger, metrics } = deps;
   metrics.incrementSkip(outcome.reason);
@@ -68,20 +51,8 @@ const logIngestionSkip = (outcome: SkippedOutcome, at: string, correlationId: st
 };
 
 /**
- * Phase 3/4's own remaining reasons. `pii-secret-unavailable` and
- * `key-source-unavailable` are both deliberately not explicit cases here -
- * `createIngestionHandler`'s retry/park/breaker path always intercepts both
- * reasons before any outcome reaches this dispatcher (qa-review-findings.md
- * F-01 brought the key-store outage in line with the PII secret's own,
- * already-established handling), so both are structurally unreachable
- * through this call graph.
- *
- * `eventType` *is* known for every reason handled here, unlike
- * `logIngestionSkip` above - classification already succeeded by the time
- * any of these fire.
- *
- * Every reason increments `mla_rejected_total{reason}` - all are permanent,
- * offset-advancing rejections.
+ * `pii-secret-unavailable`/`key-source-unavailable` have no case here - `createIngestionHandler`'s
+ * retry/park/breaker path always intercepts both before an outcome reaches this dispatcher.
  */
 const logEnvelopeSkip = (outcome: SkippedOutcome, at: string, correlationId: string, deps: LogDeps): void => {
   const { logger, metrics, alert } = deps;
@@ -89,11 +60,7 @@ const logEnvelopeSkip = (outcome: SkippedOutcome, at: string, correlationId: str
   const base: LogContext = { correlationId, eventType: outcome.eventType, serviceOperation: 'ingestion.envelope' };
   const jwsContext = { ...base, serviceOperation: 'ingestion.jws' };
   switch (outcome.reason) {
-    // "Logged as a security event, alert raised" - `SECURITY` marks the log
-    // line so it's greppable/routable distinctly from an ordinary error.
-    // Same shape whether the header is missing or the signature itself is
-    // invalid - a key-source outage is never a security event at all (it
-    // never reaches this dispatcher any more, see the module comment above).
+    // `SECURITY` prefix marks the log line so it's greppable/routable distinctly from an ordinary error.
     case 'missing-signature':
       logger.error(`SECURITY: missing FSPIOP-Signature at ${at}`, undefined, jwsContext);
       alert.raiseSecurityAlert(`SECURITY: missing FSPIOP-Signature at ${at}`, jwsContext);
@@ -111,14 +78,7 @@ const logEnvelopeSkip = (outcome: SkippedOutcome, at: string, correlationId: str
   }
 };
 
-/**
- * A PPA 4xx: log the full envelope as an error, raise an operations alert,
- * advance the offset - permanent, retrying will not fix a malformed
- * envelope. **The full envelope**, not just its `id`/`eventType` - an
- * operator investigating a rejection needs the actual rejected body in hand.
- * Reached both on a first-attempt 4xx and when a retry burst turns
- * permanent partway through.
- */
+/** Logs the full envelope, not just `id`/`eventType` - an operator investigating a rejection needs the actual rejected body in hand. */
 export const logPpaPermanentRejection = (
   delivery: Extract<PpaDeliveryResult, { outcome: 'client-error' }>,
   envelope: EventEnvelope,

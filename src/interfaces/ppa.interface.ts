@@ -1,15 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { EventEnvelope } from './event-envelope.interface';
 
-/**
- * The PPA delivery port. `deliver` returns an already-classified outcome
- * rather than a raw HTTP status/error - the caller never needs to know
- * `node:https`'s error shapes at all.
- *
- * This module only defines the classification - it does not decide what to
- * do with each outcome. Retry, park, and circuit-breaker behaviour consume
- * this result; they are not built here.
- */
+/** `deliver` returns an already-classified outcome rather than a raw HTTP status/error - the caller never needs to know `node:https`'s error shapes. */
 export type PpaDeliveryResult =
   | { readonly outcome: 'success' }
   /** 4xx - permanent, retrying a malformed envelope will not fix it. */
@@ -25,13 +17,6 @@ export type PpaDeliveryResult =
 
 export interface PpaClient {
   deliver: (envelope: EventEnvelope) => Promise<PpaDeliveryResult>;
-  /**
-   * `GET` PPA's own `/health/ready` (US-PPA-01) - used once a partition's
-   * breaker has tripped (qa-review-findings.md F-05), so a parked reprobe
-   * stops POSTing full payment envelopes at a PPA already known to be down
-   * and asks a cheap health question instead. A plain boolean, not a
-   * classified `PpaDeliveryResult` - the breaker only needs "is it back",
-   * never a status/body to log.
-   */
+  /** Cheap `GET /health/ready` check used once a partition's breaker has tripped, instead of a full envelope POST. */
   probeReady: () => Promise<boolean>;
 }

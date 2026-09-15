@@ -4,29 +4,8 @@ import type { EventType } from '../interfaces/event-envelope.interface';
 import type { PiiSecretStore } from '../interfaces/pii.interface';
 
 /**
- * PII tokenization. Runs strictly after JWS validation and strictly before
- * envelope construction, wired in `envelope-pipeline.service.ts`, never
- * here - this module knows how to tokenize a body, not where in the
- * pipeline that happens.
- *
- * **Field classification is an explicit allowlist of paths, keyed by
- * `eventType`, never a blocklist.** A path not named in
- * `TOKENIZE_PATHS_BY_EVENT_TYPE` is never visited - this is what makes
- * "amounts are never tokenized" true structurally, not by discipline.
- *
- * **TRANSFER and FXTRANSFER carry no entry at all**, confirmed against real
- * captures: every PII field for these two event types lives inside the
- * *decoded* ILP packet, which this pipeline never decodes - there is
- * nothing in the FSPIOP-form body it ever sees for these two types to
- * tokenize.
- *
- * **FXQUOTE's `partyIdInfo` paths stay defined even though they're never
- * observed present in practice** - the walker below treats an absent path
- * as nothing to do, never a failure, so this costs nothing.
- *
- * **Payee legal name is deliberately not tokenized** - only "Payer legal
- * name" is a listed field. Built to the field table exactly, not to the
- * more visually symmetric choice.
+ * An explicit allowlist of paths keyed by `eventType`, never a blocklist - a path not named here
+ * is never visited. TRANSFER/FXTRANSFER have no entry: their PII lives in the decoded ILP packet.
  */
 
 const HMAC_ALGORITHM = 'sha256';
@@ -43,13 +22,7 @@ const PATH_EXHAUSTED_LENGTH = 0;
 /** A field's value may be a string or a structured object (e.g. `complexName`) - both get hashed as one unit rather than field-by-field. */
 const canonicalize = (value: unknown): string => (typeof value === 'string' ? value : JSON.stringify(value));
 
-/**
- * Keyed hashing - HMAC, never a bare unkeyed digest: the MSISDN space is
- * small enough to enumerate and match against an unkeyed hash. Deterministic
- * by construction (same value + same secret => same digest), satisfying the
- * correlation requirement without ever reversing a token. No key-version
- * tag - rotation strategy is a decision for later, not to pre-build now.
- */
+/** HMAC, never a bare unkeyed digest - the MSISDN space is small enough to enumerate and match against an unkeyed hash. */
 export const tokenizeValue = (value: unknown, secret: Buffer): string =>
   `${TOKEN_PREFIX}${createHmac(HMAC_ALGORITHM, secret).update(canonicalize(value), 'utf8').digest('hex')}`;
 
@@ -94,20 +67,9 @@ export type TokenizeBodyResult =
   | { readonly outcome: 'secret-unavailable'; readonly reason: string };
 
 /**
- * Walks the field list for this event type and replaces each matching
- * field's value with its token. Called once per event, strictly after
- * `verifyJws` has already succeeded (enforced in `envelope-pipeline.service.ts`).
- *
- * **An event type with nothing to tokenize never touches the secret store at
- * all** (TRANSFER/FXTRANSFER) - a broken secret can never make one of these
- * records fail to forward, since there was never anything in its body to
- * protect. Service-level readiness still surfaces a broken secret
- * regardless.
- *
- * **A present-but-empty match list still consults the secret store first**
- * (QUOTE/FXQUOTE) - a secret outage must be visible for every record of an
- * event type capable of carrying PII, not only the ones that happen to
- * carry it this time.
+ * TRANSFER/FXTRANSFER never touch the secret store (nothing to protect); QUOTE/FXQUOTE always
+ * consult it first even with an empty match list, so a secret outage is visible for every record
+ * of an event type capable of carrying PII.
  */
 export const tokenizeBody = (body: Record<string, unknown>, eventType: EventType, secretStore: PiiSecretStore): TokenizeBodyResult => {
   const paths = TOKENIZE_PATHS_BY_EVENT_TYPE[eventType];

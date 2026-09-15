@@ -1,14 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { EventType } from '../interfaces/event-envelope.interface';
 
-/**
- * One endpoint per event type - both legs (request/callback) share it,
- * distinguished inside the envelope by `msgType`, never by URL or method.
- *
- * A `Record<EventType, string>`, not a `switch` - keying on the closed
- * `EventType` union makes the table exhaustive by construction: adding a
- * fifth event type without adding its row here is a compile error.
- */
+/** `Record<EventType, string>`, not a `switch`: keying on the closed union makes the table exhaustive by construction. */
 const PPA_ENDPOINT_BY_EVENT_TYPE: Record<EventType, string> = {
   QUOTE: '/QUOTES',
   FXQUOTE: '/FXQUOTES',

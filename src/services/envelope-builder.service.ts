@@ -3,12 +3,7 @@ import { isTransferRejection } from './canonical-record.service';
 import type { AuditRecordBody } from '../interfaces/audit-record.interface';
 import type { EventEnvelope, EventType, MsgType } from '../interfaces/event-envelope.interface';
 
-/**
- * Envelope construction. Builds the MLA -> PPA contract from Phase 2's own
- * output plus two values only the orchestration layer can supply -
- * `correlationId` and `timestamp` - so this stays a pure function: no clock,
- * no UUID generator, no I/O of any kind is reached for here.
- */
+/** Pure function: `correlationId`/`timestamp` are supplied by the caller, never a clock or UUID generator reached for here. */
 
 /** The tag name carrying each `eventType`'s business identifier. */
 const ID_TAG_BY_EVENT_TYPE: Readonly<Record<EventType, string>> = {
@@ -25,19 +20,9 @@ const HTTP_PATH_ID_FALLBACK_OPERATION = 'putFxQuotesByID';
 const FX_QUOTE_CALLBACK_PATH = /^\/fxQuotes\/([^/]+)$/;
 
 /**
- * `putFxQuotesByID` is the one confirmed exception: its `conversionRequestId`
- * tag lives on the **`egress`** half, not the canonical `start` half this
- * pipeline selects. The canonical `start` record still carries the value, as
- * the trailing segment of `tags.httpPath` (`/fxQuotes/{id}`) - confirmed
- * equal to the sibling `egress` record's tag in every capture checked.
- *
- * Scoped to this one operation and this one path shape, deliberately: a
- * generic "take the last httpPath segment" fallback also matched every other
- * POST record's own resource path (`/quotes`, `/fxQuotes`, `/transfers`)
- * whenever its primary id tag happened to be absent, fabricating an `id`
- * like `"quotes"` instead of failing construction (qa-review-findings.md
- * F-02) - a value that passes schema and PPA's idempotency check would then
- * treat every subsequent quote as a duplicate of it.
+ * Scoped to this one operation and path shape deliberately: a generic "take the last httpPath
+ * segment" fallback also matched other POST records' own resource paths, fabricating an id like
+ * `"quotes"` that would pass schema and make PPA treat every subsequent quote as a duplicate.
  */
 /** The capture group in `FX_QUOTE_CALLBACK_PATH` above. */
 const CAPTURED_ID_GROUP = 1;
@@ -52,14 +37,7 @@ const idFromHttpPathFallback = (record: AuditRecordBody): string | undefined => 
 export const extractId = (record: AuditRecordBody, eventType: EventType): string | undefined =>
   record.metadata.trace.tags[ID_TAG_BY_EVENT_TYPE[eventType]] ?? idFromHttpPathFallback(record);
 
-/**
- * `request` for a POST leg, `callback` for PUT/PATCH - read from
- * `tags.httpMethod`, confirmed present and unambiguous on every canonical
- * record checked. Deliberately not derived from `operation` via a lookup
- * table - `operation` already does double duty for classification and
- * canonical selection; a third table for a third purpose would be
- * derived-from-derived state.
- */
+/** Not derived from `operation` via a lookup table - `operation` already does double duty for classification and canonical selection. */
 export const deriveMsgType = (record: AuditRecordBody): MsgType | undefined => {
   const method = record.metadata.trace.tags.httpMethod?.toLowerCase();
   if (method === 'post') return 'request';

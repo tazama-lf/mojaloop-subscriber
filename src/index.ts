@@ -36,12 +36,7 @@ import { PpaCircuitBreaker } from './services/ppa-circuit-breaker.service';
 const EXIT_CODE_OK = 0;
 const EXIT_CODE_ERROR = 1;
 
-/**
- * Used only to report a failure that happens before configuration is available
- * to build the real logger with. Not application configuration - the fixed
- * values here exist so a config error is still reported in structured form
- * rather than through `console`.
- */
+/** Fixed fallback logger for reporting config errors before the real logger can be built. */
 const bootstrapLogger = new LoggerService('cch-mla', 'info', false);
 
 interface Service {
@@ -76,10 +71,7 @@ const build = (): Service => {
     config.jws.watchRetryIntervalMs,
     config.jws.reloadDebounceMs,
   );
-  // qa-review-findings.md F-01: one breaker, built once here and injected -
-  // same composition-root discipline as `piiBreaker` below. Process-wide,
-  // not per-partition, for the same reason the PII breaker is (a single
-  // in-process resource every partition's JWS check reads identically).
+  // Process-wide, not per-partition: a single in-process resource every partition's JWS check reads identically.
   const jwsBreaker = new CircuitBreaker(config.jws.circuitBreakerThreshold);
   const secretStore = new FilePiiSecretClient(config.pii.secretPath, logger);
   const piiBreaker = new CircuitBreaker(config.pii.circuitBreakerThreshold);
@@ -148,14 +140,7 @@ const connectKafka = async (service: Service): Promise<void> => {
   }
 };
 
-/**
- * qa-review-findings.md F-10: runs independently of any one partition's
- * reprobe loop, watching `service.parkRegistry` for a tick that has gone
- * quiet. Interval is derived from the three reprobe intervals already
- * configured, not a setting of its own - `STALLED_AFTER_INTERVALS` is the
- * same figure `park-watchdog.service.ts` uses per-park, so the watchdog's own
- * polling cadence and its staleness threshold agree.
- */
+/** Interval derives from the configured reprobe intervals so the watchdog's cadence matches its own staleness threshold. */
 const startParkWatchdogFor = (service: Service): void => {
   const reprobeIntervalsMs = [
     service.config.jws.reprobeIntervalMs,
@@ -203,10 +188,8 @@ const registerSignalHandlers = (service: Service): void => {
   process.on('SIGTERM', onSignal('SIGTERM'));
   process.on('SIGINT', onSignal('SIGINT'));
 
-  // Node's documented contract for uncaughtException is "perform synchronous cleanup and
-  // exit" - continuing leaves the process in an undefined state (engineering-rules.md §6.1,
-  // qa-review-findings.md F-09). Exit lets the orchestrator restart a clean instance rather
-  // than leave this one running degraded with /health/live still reporting UP.
+  // Node's contract for uncaughtException is synchronous cleanup then exit; continuing
+  // leaves the process undefined, so we exit and let the orchestrator restart it clean.
   process.on('uncaughtException', (err) => {
     service.logger.error('uncaughtException - exiting; the orchestrator restarts a clean instance', err, {
       serviceOperation: 'process',
@@ -214,9 +197,7 @@ const registerSignalHandlers = (service: Service): void => {
     process.exit(EXIT_CODE_ERROR);
   });
 
-  // Until F-10/F-11 remove the floating reprobe promises that are the realistic source of an
-  // unhandled rejection here, treat it the same as uncaughtException rather than continuing in
-  // a state where that reprobe chain may have silently died.
+  // Treated the same as uncaughtException: a silently-dead reprobe chain is not safe to run on.
   process.on('unhandledRejection', (err) => {
     service.logger.error(`unhandledRejection: ${util.inspect(err)} - exiting; the orchestrator restarts a clean instance`, err, {
       serviceOperation: 'process',

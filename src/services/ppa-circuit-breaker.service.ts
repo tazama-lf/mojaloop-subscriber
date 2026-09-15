@@ -4,18 +4,8 @@ import { CircuitBreaker, type FailureTransition, type SuccessTransition } from '
 export type { FailureTransition, SuccessTransition };
 
 /**
- * The circuit breaker for PPA delivery failures - **one independent
- * `CircuitBreaker` per partition** (see `circuit-breaker.service.ts` for why
- * this scope is right for PPA, unlike the PII secret's single process-wide
- * instance). This class only owns *which* `CircuitBreaker` a partition maps
- * to; the counting itself stays `CircuitBreaker`'s job.
- *
- * Instances are created lazily, once per partition first seen, and never
- * removed - the partition count is small and fixed by the topic's own
- * configuration, so this cannot grow unboundedly.
- *
- * One instance, injected at the composition root, shared across every
- * message the process handles.
+ * One independent `CircuitBreaker` per partition, created lazily and never removed - the
+ * partition count is small and fixed by the topic's configuration, so this cannot grow unboundedly.
  */
 export class PpaCircuitBreaker {
   private readonly breakers = new Map<number, CircuitBreaker>();

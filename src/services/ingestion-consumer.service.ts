@@ -31,7 +31,7 @@ export interface IngestionHandlerDeps {
   readonly alert: Alert;
   readonly keyStore: PublicKeyStore;
   readonly secretStore: PiiSecretStore;
-  /** qa-review-findings.md F-01: the DFSP public-key store's own retry/breaker config, independent of `piiRetry` below even though the shipped defaults mirror it. */
+  /** The DFSP public-key store's own retry/breaker config, independent of `piiRetry` even though the shipped defaults mirror it. */
   readonly jwsRetry: Pick<Configuration['jws'], 'maxRetries' | 'retryBaseMs' | 'circuitBreakerThreshold' | 'reprobeIntervalMs'>;
   readonly jwsBreaker: CircuitBreaker;
   readonly piiRetry: Pick<Configuration['pii'], 'maxRetries' | 'retryBaseMs' | 'circuitBreakerThreshold' | 'reprobeIntervalMs'>;
@@ -39,7 +39,7 @@ export interface IngestionHandlerDeps {
   readonly ppaClient: PpaClient;
   readonly ppaRetry: Pick<Configuration['ppa'], 'maxRetries' | 'retryBaseMs' | 'reprobeIntervalMs'>;
   readonly ppaBreaker: PpaCircuitBreaker;
-  /** qa-review-findings.md F-10: process-local bookkeeping of which partitions are parked, so `park-watchdog.service.ts` can tell a live reprobe loop apart from a dead one. One instance, built once at the composition root, shared across every message the process handles - the same discipline as `jwsBreaker`/`piiBreaker`/`ppaBreaker` above. */
+  /** Process-local bookkeeping of which partitions are parked, so `park-watchdog.service.ts` can tell a live reprobe loop apart from a dead one. */
   readonly parkRegistry: ParkRegistry;
 }
 
@@ -55,49 +55,9 @@ interface RecordContext {
 }
 
 /**
- * Wires the per-record pipeline decision (`buildEnvelopeFromKafkaValue`) to
- * the I/O effects this layer owns: generating the two values a pure builder
- * cannot (`correlationId`, `timestamp`), logging the outcome, recording
- * metrics, and advancing the Kafka offset. `correlationId` is a fresh UUID
- * per event, never `message.key`.
- *
- * **The offset is advanced unconditionally for every outcome except two -
- * "commit only on PPA HTTP 200".** A `forwarded` outcome's delivery is
- * classified into exactly three behaviours - `resolveOutcome` below is the
- * one place this classification happens, shared by every fresh record and
- * every record recovering from a park:
- *
- * - **`success`** - advances.
- * - **`client-error` (4xx) - permanent.** Never retried; logged in full and
- *   advanced immediately - retrying a malformed envelope cannot fix it, and
- *   pausing on it would block every later, unrelated event on the partition.
- * - **Transient (5xx, timeout, TLS-handshake failure, network-error)** -
- *   retried in place first (`runPpaRetryBurst`, offset withheld); if still
- *   transient once exhausted, the event is parked and the partition paused,
- *   handed off to a detached, `ppaBreaker`-tracked reprobe loop
- *   (`parkAndReprobePpa`) - `ppaBreaker` counts consecutive failures per
- *   partition, not process-wide, since a PPA-side issue can be localized to
- *   one corridor.
- *
- * **The PII secret and the DFSP public-key store are the pipeline's other
- * two transient exceptions, ahead of `forwarded` ever being reached**
- * (qa-review-findings.md F-01) - each is a single local dependency this
- * replica reads, independently of the event being processed, so an outage of
- * either is retried, parked, and fed its own breaker rather than discarding
- * every event it touches. `resolveTransient` below runs both, in the
- * pipeline's own order (JWS precedes tokenization), and - because a
- * recovering reprobe can surface a *different* domain's fresh outage on the
- * very same record (both secrets can live on the same mounted volume, so a
- * shared underlying outage can clear for one a moment before the other) -
- * it re-checks the outcome against both domains after every burst, never
- * assuming a resolved outcome is automatically ready for `resolveOutcome`.
- * **A record recovering from either park still owes PPA a delivery** -
- * `resolveTransient` hands the recovered outcome to `resolveOutcome` for
- * exactly this reason, the same as a fresh record.
- *
- * Alert paths are wired alongside the `error`/`warn` log line each
- * condition already produces - the log line itself is not the alert; see
- * `clients/alert.client.ts` for what raising an alert actually does.
+ * Offset is advanced unconditionally except for a still-transient PPA delivery (parked, handed to
+ * `parkAndReprobePpa`) or a JWS/PII local-dependency outage (parked, handed to
+ * `parkAndReprobeTransient`) - both paths retry in place first, then park rather than discard.
  */
 export const createIngestionHandler =
   (deps: IngestionHandlerDeps): MessageHandler =>
@@ -157,16 +117,9 @@ export const createIngestionHandler =
           metrics.setPiiBreakerState(open);
         },
       };
-      // Checked in this order because it is the pipeline's own order
-      // (verifyJws precedes tokenizeBody, envelope-pipeline.service.ts) - a
-      // record cannot surface a PII problem until its JWS check has already
-      // passed, so a fresh attempt is never simultaneously both.
+      // Checked in this order because it is the pipeline's own order (verifyJws precedes tokenizeBody).
       const domains: readonly TransientDependencyDomain[] = [jwsDomain, piiDomain];
 
-      // Every attempt that comes back unavailable for one of the two
-      // domains above counts as one failure for that domain - the initial
-      // call, every burst retry, and every reprobe alike, since each is a
-      // genuine attempt that hit the same unavailable dependency.
       const attemptAndRecord = (): EnvelopePipelineOutcome => {
         const outcome = attempt();
         if (isDomainUnavailable(outcome, jwsDomain.reason)) {
@@ -191,8 +144,7 @@ export const createIngestionHandler =
         metrics.incrementDeliveryOutcome(result.outcome);
         return result;
       };
-      // qa-review-findings.md F-05: not wrapped with any metric of its own -
-      // a probe is a health question, not a delivery attempt.
+      // Not wrapped with any metric of its own - a probe is a health question, not a delivery attempt.
       const probeReady = async (): Promise<boolean> => await ppaClient.probeReady();
 
       const outcome = attemptAndRecord();
@@ -213,11 +165,7 @@ export const createIngestionHandler =
         parkRegistry,
       });
     } catch (err) {
-      // onMessage must never let an exception escape. An advance failure
-      // here is a broker problem, not a record problem - surfaced loudly,
-      // not retried by this handler (kafkajs's own reconnect logic recovers
-      // the connection). No `eventType`: something failed before this
-      // record's own outcome could be resolved at all.
+      // onMessage must never let an exception escape; kafkajs's own reconnect logic recovers the broker connection.
       logger.error(`Unhandled failure processing partition ${String(message.partition)} offset ${message.offset}`, err, {
         correlationId,
         serviceOperation: 'ingestion.unhandled',
@@ -226,18 +174,9 @@ export const createIngestionHandler =
   };
 
 /**
- * The full three-way PPA delivery classification, factored out so it has
- * exactly one implementation - every caller (a fresh record, or one
- * recovering from a JWS/PII/PPA park) resolves a `forwarded` outcome
- * through this same delivery/retry/park path, so a recovery can never
- * bypass PPA delivery.
- *
- * **Returns whether this record was fully settled here** (`true`: advanced
- * and done) **or handed off elsewhere** (`false`: parked under `ppaBreaker`,
- * which now owns pause/resume for this partition). `resolveTransient`'s own
- * reprobe path uses this to decide whether *it* should resume the partition
- * it paused for a JWS/PII outage - only on a genuine settlement, never when
- * the record immediately re-parks under a still-failing PPA.
+ * One implementation shared by every caller (fresh record or one recovering from a park), so a
+ * recovery can never bypass PPA delivery. Returns `false` when handed off to `ppaBreaker` instead
+ * of settled, so a caller resuming a partition it paused knows not to resume on a re-park.
  */
 const resolveOutcome = async (
   outcome: EnvelopePipelineOutcome,
@@ -270,10 +209,7 @@ const resolveOutcome = async (
     }
 
     if (isPpaTransient(delivery)) {
-      // Exhausted the blocking burst above, still transient. Hand off to
-      // the detached reprobe loop and return without advancing.
-      // `parkAndReprobePpa` takes over pause/resume for this partition from
-      // here - the caller must not resume on top of it.
+      // `parkAndReprobePpa` takes over pause/resume for this partition - the caller must not resume on top of it.
       parkAndReprobePpa({
         envelope: outcome.envelope,
         delivery,
@@ -304,17 +240,13 @@ const resolveOutcome = async (
 type SkippedOutcome = Extract<EnvelopePipelineOutcome, { outcome: 'skipped' }>;
 
 /**
- * The PII secret and the DFSP public-key store are the same failure shape -
- * a single local dependency this replica reads, which can be temporarily
- * unavailable independently of the event being processed (qa-review-findings.md
- * F-01: a key-store outage was previously treated as a permanent per-event
- * rejection, discarding every event it touched; it is now retried, parked,
- * and fed a breaker exactly like the PII secret always was). Bundled once
- * here rather than duplicating the retry/park machinery a second time.
+ * The PII secret and the DFSP public-key store are the same failure shape - a single local
+ * dependency that can be temporarily unavailable independently of the event being processed.
+ * Bundled once here rather than duplicating the retry/park machinery a second time.
  */
 interface TransientDependencyDomain {
   readonly reason: 'key-source-unavailable' | 'pii-secret-unavailable';
-  /** `park-registry.service.ts`'s own label for this domain - qa-review-findings.md F-10. */
+  /** `park-registry.service.ts`'s own label for this domain. */
   readonly kind: Extract<ParkKind, 'jws' | 'pii'>;
   /** For log lines and alert messages - "DFSP public-key store" / "PII secret store". */
   readonly label: string;
@@ -324,35 +256,16 @@ interface TransientDependencyDomain {
   readonly setBreakerState: (open: boolean) => void;
 }
 
-/**
- * Intersecting, not `Extract<SkippedOutcome, {...}>` - `SkippedOutcome` is a
- * single object type whose `reason` field spans the whole
- * `EnvelopeSkipReason` union, not itself a union of differently-shaped
- * members. `Extract` against a single object type collapses to `never`
- * here; intersecting narrows the `reason` field correctly instead.
- */
+/** Intersecting, not `Extract<SkippedOutcome, {...}>` - `SkippedOutcome` is a single object type, so `Extract` would collapse to `never` here. */
 const isDomainUnavailable = <R extends TransientDependencyDomain['reason']>(
   outcome: EnvelopePipelineOutcome,
   reason: R,
 ): outcome is SkippedOutcome & { reason: R } => outcome.outcome === 'skipped' && outcome.reason === reason;
 
 /**
- * The initial, blocking retry sequence for one event, against one domain -
- * up to `domain.retry.maxRetries` further attempts, exponential backoff with
- * genuinely random jitter under 1s/2s/4s ceilings. Blocking `eachMessage`
- * for this short a sequence is safe - kafkajs's own session-timeout default
- * is well above this, and `config.service.ts`'s own cross-field invariant
- * (qa-review-findings.md F-07) refuses to boot a combination where it is not.
- * `heartbeat` is called after every backoff delay so a longer-than-usual
- * burst (a generous `*_MAX_RETRIES`/`*_RETRY_BASE_MS`) never risks the
- * broker evicting this consumer mid-burst on its own, independently of
- * whether the session-timeout margin happens to cover it - kafkajs rate-
- * limits its own `heartbeat()` to `heartbeatInterval` internally, so calling
- * it every iteration costs nothing on the iterations it is a no-op
- * (qa-review-findings.md F-08; `partitionsConsumedConcurrently`, this
- * function's other half, is `KafkaClient`'s own concern, not this handler's).
- * `parkAndReprobeTransient` takes over once this is exhausted, so an outage
- * of *unknown* duration never blocks `eachMessage`.
+ * Blocking `eachMessage` for this short a burst is safe - `config.service.ts`'s cross-field
+ * invariant refuses to boot a combination where it is not. `heartbeat` is called after every
+ * backoff delay so a longer-than-usual burst never risks the broker evicting this consumer.
  */
 const runTransientRetryBurst = async (
   initialOutcome: EnvelopePipelineOutcome,
@@ -392,26 +305,9 @@ interface TransientResolutionContext {
 }
 
 /**
- * Runs one already-computed outcome through the full transient-dependency
- * classification against every domain named in `domains`, in order: if the
- * outcome is unavailable for a domain, retries that domain's burst and, on
- * continued failure, parks under that domain's own breaker and returns
- * without ever reaching `resolveOutcome`. Otherwise - forwarded, a Phase-2/
- * JWS/envelope permanent rejection, or (after a burst resolves one domain)
- * *another* domain's own unavailable reason - the loop keeps checking the
- * remaining domains against the (possibly now-changed) outcome, and only
- * once none apply does it fall through to `resolveOutcome`.
- *
- * **Shared by the main handler** (a fresh record, called once) **and every
- * domain's own reprobe** (`parkAndReprobeTransient` below, a record
- * recovering from a park) **so recovering from one domain's outage can
- * never silently mis-hand a record still stuck on the other's** - without
- * this re-check, a JWS park recovering into a fresh PII outage on the exact
- * same record would fall straight into `resolveOutcome`/`logEnvelopeSkip`,
- * which has no case for either unavailable reason (both are meant to be
- * structurally unreachable there) and would log a misleading "schema
- * validation failed" message while advancing the offset - the same
- * silent-data-loss shape this whole mechanism exists to prevent.
+ * Shared by the main handler and every domain's own reprobe, so recovering from one domain's
+ * outage can never silently mis-hand a record still stuck on the other's - without this re-check
+ * a JWS park recovering into a fresh PII outage would fall through to `resolveOutcome` unchecked.
  */
 const resolveTransient = async (
   initialOutcome: EnvelopePipelineOutcome,
@@ -467,14 +363,7 @@ const resolveTransient = async (
   return { settled };
 };
 
-/**
- * 5xx / timeout / TLS-handshake failure are retried; `client-error` (4xx) is
- * deliberately excluded - retrying a malformed envelope will not fix it.
- *
- * **`network-error` is included too.** Treating a bare connection failure
- * as permanent would advance the offset the moment PPA is entirely down -
- * the exact silent-data-loss failure mode this mechanism exists to prevent.
- */
+/** 5xx/timeout/TLS-handshake/network-error are retried; `client-error` (4xx) is excluded - retrying a malformed envelope will not fix it. */
 export type PpaTransientResult = Exclude<PpaDeliveryResult, { outcome: 'success' } | { outcome: 'client-error' }>;
 /** The complement of `PpaTransientResult` - a delivery that is resolved, one way or the other, with nothing left to retry. */
 type PpaResolvedResult = Exclude<PpaDeliveryResult, PpaTransientResult>;
@@ -483,24 +372,8 @@ const isPpaTransient = (delivery: PpaDeliveryResult): delivery is PpaTransientRe
   delivery.outcome !== 'success' && delivery.outcome !== 'client-error';
 
 /**
- * The blocking retry sequence for one `forwarded` event's own PPA delivery -
- * mirrors `runTransientRetryBurst` above. `parkAndReprobePpa` takes over once
- * this is exhausted and the result is still transient.
- *
- * The loop condition re-checks `isPpaTransient` every iteration, not just
- * the attempt count: a `client-error` arriving on a retry must stop the
- * burst immediately rather than spend remaining attempts retrying a
- * permanent failure.
- *
- * Takes `deliver` (already wrapped to record the delivery-outcome metric),
- * not the raw `PpaClient` - every retry is a real HTTP round trip and counts.
- *
- * `config.heartbeat` is called after every backoff delay, same reasoning and
- * same kafkajs rate-limiting as `runTransientRetryBurst`'s own
- * (qa-review-findings.md F-08) - this burst's own per-attempt `timeoutMs` on
- * top of the backoff delay is exactly the shape that most needs it. Bundled
- * into `config` alongside `maxRetries`/`retryBaseMs`, rather than its own
- * parameter, to stay under the file's own max-params limit.
+ * Mirrors `runTransientRetryBurst` above. The loop re-checks `isPpaTransient` every iteration, not
+ * just the attempt count, so a `client-error` arriving on a retry stops the burst immediately.
  */
 const runPpaRetryBurst = async (
   initialDelivery: PpaDeliveryResult,
@@ -541,47 +414,8 @@ interface TransientParkParams {
 }
 
 /**
- * The parked-event path for one transient-dependency domain (JWS or PII) -
- * once the blocking retry burst exhausts, this pauses the partition and
- * keeps retrying on a detached timer until the domain recovers.
- *
- * **Deliberately detached from the `eachMessage` call that reached
- * exhaustion.** `resolveTransient`'s caller returns without awaiting it -
- * kafkajs won't fetch this partition's next message while it stays paused,
- * and returning early keeps kafkajs's own heartbeat running for as long as
- * the outage lasts, however long that is.
- *
- * **Never relies on Kafka redelivering the parked message.** Once
- * `eachMessage` returns, kafkajs's own fetch position for this partition has
- * already moved past this offset - `pause()`/`resume()` govern *future*
- * fetches, not replay. This function holds the message's own data in
- * closure (via `attempt`) and retries directly against it, calling
- * `kafka.advance` itself once the domain recovers.
- *
- * **A recovered outcome is handed to `resolveTransient`, never to
- * `resolveOutcome` directly** - it still owes PPA a delivery, and it may
- * still be unavailable for the *other* domain (`resolveTransient`'s own
- * comment has the full account of why). This domain's own breaker is reset
- * regardless; the partition is resumed only if `resolveTransient` actually
- * settled the record here - a still-transient result (re-parked under the
- * other domain's breaker, or under `ppaBreaker` if PPA delivery is also
- * still failing) hands pause/resume ownership elsewhere instead, and this
- * loop's own park is deregistered (qa-review-findings.md F-10) without ever
- * calling `kafka.resume` itself.
- *
- * **Re-arms its own next tick from a `finally` block, not as the last line
- * of the try** (qa-review-findings.md F-10) - a `logger.error` that itself
- * throws inside the `catch`, or any other exception on a path that used to
- * fall through to the trailing `setTimeout`, no longer skips re-scheduling.
- * `parkRegistry` (`park-registry.service.ts`) is told about every tick this
- * loop actually starts, independently of the `finally`-based re-arm, so
- * `park-watchdog.service.ts` can tell a live loop from a dead one even in a
- * failure mode nobody has thought of yet - belt and braces, not a
- * substitute for the `finally` fix.
- *
- * **Owns its own uncaught-exception discipline**, independently of
- * `createIngestionHandler`'s try/catch - this runs later, driven by
- * `setTimeout`, entirely outside that call's stack.
+ * Never relies on Kafka redelivering the parked message - `pause`/`resume` govern future fetches,
+ * not replay, so this holds the message in closure and retries directly against it.
  */
 const parkAndReprobeTransient = (params: TransientParkParams): void => {
   const {
@@ -632,15 +466,8 @@ const parkAndReprobeTransient = (params: TransientParkParams): void => {
         if (transition.justRecovered) {
           logger.log(`${domain.label} recovered at ${at} - circuit breaker reset`, context);
         }
-        // This domain's own concern is closed; the (possibly now-different)
-        // outcome goes through the same full classification a fresh record
-        // would, since it may still owe PPA a delivery or still be stuck on
-        // the *other* domain (`resolveTransient`'s own comment). Only resume
-        // the partition this function itself paused if that call actually
-        // settled the record here - a still-transient result hands
-        // pause/resume ownership elsewhere instead (a hand-off already
-        // re-registered this partition under its own new `kind`, so this
-        // loop must not deregister it out from under the new owner).
+        // Only resume the partition this function itself paused if resolveTransient actually settled the record here -
+        // a still-transient result hands pause/resume ownership elsewhere instead.
         const { settled } = await resolveTransient(outcome, domains, {
           attempt,
           message,
@@ -675,8 +502,7 @@ const parkAndReprobeTransient = (params: TransientParkParams): void => {
         context,
       );
     } catch (err) {
-      // The logger is the thing most likely to fail here, and it must not
-      // be allowed to take the re-arm below down with it (qa-review-findings.md F-10).
+      // Must not let the logger's own failure take the re-arm below down with it.
       try {
         logger.error(`Unhandled failure reprobing a parked event at ${at}`, err, context);
       } catch {
@@ -726,38 +552,8 @@ interface PpaParkParams {
 }
 
 /**
- * The parked-event path for a PPA delivery whose own retry burst exhausted
- * still transient - mirrors `parkAndReprobeTransient` above almost exactly
- * (detached from `eachMessage`, never relies on Kafka redelivery, owns its
- * own uncaught-exception discipline). Differences, both deliberate:
- *
- * - **Retries the envelope directly** (`deliver(envelope)`), not a
- *   recomputed `attempt()` - the envelope is already built.
- * - **A reprobe result is checked with `isPpaTransient`, not a boolean
- *   flip** - it can resolve three ways: a genuine `success`, a
- *   `client-error` surfacing now that PPA is reachable again (logged
- *   exactly as if it had happened on the first attempt), or still
- *   transient. **Both `success` and `client-error` resume the partition and
- *   reset the breaker** - a 4xx is itself proof PPA is responding normally
- *   again, even though this specific envelope is permanently rejected.
- * - **`breaker` is `PpaCircuitBreaker`, scoped per partition** - unlike the
- *   PII secret's and DFSP public-key store's own single process-wide
- *   instances.
- * - **Two distinct reprobe behaviours, gated on the breaker's own tripped
- *   state** (qa-review-findings.md F-05, core-knowledge.md §3.5's two
- *   stages). Below threshold, a tick retries the parked event directly, as
- *   above. At/above threshold, a tick **stops attempting the paused event
- *   directly** and probes `/health/ready` instead; only a successful probe
- *   earns that tick a real `deliver(envelope)` call. A failed probe counts
- *   toward the same consecutive-failure count a failed delivery would (it
- *   is equally evidence PPA is still down) but a *successful* probe is not
- *   itself a breaker success - only the delivery that follows is, so
- *   `justRecovered` still fires only on a genuine recovery.
- * - **Re-arms its own next tick from a `finally` block** (qa-review-findings.md
- *   F-10), the same fix and the same reasoning as `parkAndReprobeTransient`'s
- *   own - except where `resolvePartition`'s commit-retry already scheduled
- *   the next tick itself, in which case this loop's `finally` must not
- *   schedule a second one; a `done` flag distinguishes the two.
+ * Mirrors `parkAndReprobeTransient` above, except both `success` and `client-error` resume the
+ * partition and reset the breaker - a 4xx proves PPA is responding normally again.
  */
 const parkAndReprobePpa = (params: PpaParkParams): void => {
   const {
@@ -798,9 +594,7 @@ const parkAndReprobePpa = (params: PpaParkParams): void => {
     context,
   );
   kafka.pause(partition);
-  // The breaker's own tripped state at park time, tracked locally rather than
-  // re-derived from `breaker` each tick (it has no read-only query, only
-  // transitions) - kept current below by every `recordPpaFailure` call.
+  // Tracked locally since `breaker` has no read-only query, only transitions.
   let tripped = burstTransition.tripped;
 
   const resolvePartition = async (result: PpaResolvedResult): Promise<void> => {
@@ -850,9 +644,7 @@ const parkAndReprobePpa = (params: PpaParkParams): void => {
     let done = false;
     parkRegistry.tickStart(partition);
     try {
-      // Stage two once tripped: stop attempting the paused event directly -
-      // ask health first, and only spend a real envelope POST on a tick
-      // whose probe actually succeeded.
+      // Once tripped, only a successful probe earns a real delivery attempt.
       const canAttemptDelivery = !tripped || (await probeReady());
 
       if (!canAttemptDelivery) {
@@ -872,8 +664,7 @@ const parkAndReprobePpa = (params: PpaParkParams): void => {
         recordPpaFailure();
       }
     } catch (err) {
-      // The logger is the thing most likely to fail here, and it must not
-      // be allowed to take the re-arm below down with it (qa-review-findings.md F-10).
+      // Must not let the logger's own failure take the re-arm below down with it.
       try {
         logger.error(`Unhandled failure reprobing a parked event at ${at}`, err, context);
       } catch {

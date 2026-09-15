@@ -20,7 +20,7 @@ export class HttpsPpaClient implements PpaClient {
   private readonly timeoutMs: number;
   private readonly tlsOptions: { readonly key: Buffer; readonly cert: Buffer; readonly ca: Buffer };
   private readonly logger: Logger;
-  /** Parsed once, alongside `host`/`port` above - see `PpaConfig.healthBaseUrl`'s own comment for why `probeReady` reaches a genuinely different place, not just a different path on `baseUrl`. */
+  /** A genuinely different destination from `baseUrl`, not just a different path on it - see `probeReady`. */
   private readonly healthUrl: URL;
 
   constructor(
@@ -91,19 +91,8 @@ export class HttpsPpaClient implements PpaClient {
   }
 
   /**
-   * `healthUrl`, not `host`/`port` - a genuinely different destination, per
-   * `PpaConfig.healthBaseUrl`'s own comment (core-knowledge.md §6.2: mTLS is
-   * required on the four POST endpoints, not named for either GET health
-   * endpoint). No client certificate is ever presented here, on either
-   * protocol; `https:` still verifies the server against the same CA
-   * `deliver` trusts (the one PPA relationship this client has), `http:`
-   * carries no TLS options at all - the shape `ppa-stub`'s own plain
-   * control/health listener needs locally. Same per-call timeout as
-   * `deliver`. No HTTP-status classification, no request body - the caller
-   * (the tripped-breaker reprobe path, qa-review-findings.md F-05) only
-   * needs a boolean; any failure - non-200, a timeout, a transport error -
-   * reads as "not ready", since a probe result is never logged with a
-   * reason of its own the way a `deliver` outcome is.
+   * No client cert (health endpoints don't require mTLS, unlike `deliver`'s POSTs).
+   * Any failure - non-200, timeout, transport error - just reads as "not ready".
    */
   async probeReady(): Promise<boolean> {
     const controller = new AbortController();
@@ -146,12 +135,7 @@ const HTTP_OK = 200;
 const HTTP_CLIENT_ERROR_MIN = 400;
 const HTTP_SERVER_ERROR_MIN = 500;
 
-/**
- * only ever describe 200/4xx/5xx
- * Anything else - a stray 1xx/2xx-not-200/3xx from a
- * misbehaving proxy, say - is neither a success nor something retrying could
- * ever fix on its own, so it is treated as a server-error.
- */
+/** A stray 1xx/2xx-not-200/3xx (a misbehaving proxy, say) is neither a success nor fixable by retrying, so it's treated as a server-error. */
 const classifyHttpStatus = (status: number, body: string): PpaDeliveryResult => {
   if (status === HTTP_OK) return { outcome: 'success' };
   if (status >= HTTP_SERVER_ERROR_MIN) return { outcome: 'server-error', status, body };

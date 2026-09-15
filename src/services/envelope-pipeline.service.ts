@@ -9,22 +9,8 @@ import type { PublicKeyStore } from '../interfaces/jws.interface';
 import type { PiiSecretStore } from '../interfaces/pii.interface';
 
 /**
- * Composed on top of Phase 2's `processRecord` rather than inside it - steps
- * 5-7 of the pipeline: **JWS validation, then PII tokenization, then
- * envelope construction**.
- *
- * ```
- * processRecord (Phase 2) ──▶ VALIDATE JWS ──▶ TOKENIZE PII ──▶ build envelope ──▶ schema check ──▶ forwarded
- * ```
- *
- * **Tokenization runs strictly after `verifyJws` succeeds and strictly
- * before `buildEnvelope` is called - never reordered.** A genuine DFSP
- * signature is computed over the real, untokenized bytes, and can never
- * match an already-tokenized payload.
- *
- * `correlationId`/`timestamp` are supplied by the caller so every step here
- * stays a pure function; only `keyStore`/`secretStore` reach outside the
- * process, and both are synchronous, in-memory lookups, never awaited here.
+ * Tokenization runs strictly after `verifyJws` succeeds and strictly before `buildEnvelope` -
+ * never reordered. A genuine DFSP signature is computed over the real, untokenized bytes.
  */
 
 /** Extends Phase 2's five-reason `SkipReason` with the five new ways this phase can decline to forward a record. */

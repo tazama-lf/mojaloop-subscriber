@@ -1,13 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { AuditRecordBody, RecordAction } from '../interfaces/audit-record.interface';
 
-/**
- * Reads a raw Kafka message value into a typed `AuditRecordBody`, or reports
- * why it could not be. This is the boundary parse - every field checked here
- * is one a later pipeline stage already dereferences unguarded. Fields
- * nothing downstream reads (`content.headers`, `id`, `type`) are deliberately
- * not validated here.
- */
+/** Validates only fields a later pipeline stage already dereferences unguarded; fields nothing downstream reads go unchecked. */
 
 const VALID_ACTIONS: ReadonlySet<string> = new Set<RecordAction>(['start', 'egress']);
 

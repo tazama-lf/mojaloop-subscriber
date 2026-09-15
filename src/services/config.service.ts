@@ -1,13 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { Configuration } from '../interfaces/config.interface';
 
-/**
- * Typed configuration, resolved once from the environment at boot.
- *
- * Every read goes through this module - no scattered `process.env` reads
- * elsewhere. A missing or malformed required value throws here, at startup,
- * rather than surfacing at first use.
- */
+/** Every read goes through this module - no scattered `process.env` elsewhere. A malformed required value throws here, at startup. */
 
 const DEFAULT_PORT = 3001;
 const MIN_PORT = 1;
@@ -36,32 +30,13 @@ const DEFAULT_JWS_RELOAD_DEBOUNCE_MS = 250;
 const DEFAULT_KAFKA_LAG_POLL_INTERVAL_MS = 10_000;
 /** kafkajs's own default, made explicit rather than left implicit (qa-review-findings.md F-07) - `loadConfiguration` validates the retry settings above against this value. */
 const DEFAULT_KAFKA_SESSION_TIMEOUT_MS = 30_000;
-/**
- * kafkajs's own default is 1 (qa-review-findings.md F-08). The remediation
- * doc's own suggested default cited "the scenario library's own 3-partition
- * topic" - checked against `docker-compose.dev.yml` and
- * `tools/scenario-library/harness.ts`'s own `PARTITIONS` constant while
- * building this, and the real local harness topic is provisioned at 12
- * partitions (deliberately: the highest `partitionID` across the 500-record
- * export, plus one), not 3. 12 is used here instead, so this default
- * actually delivers full concurrency against the harness it is meant to
- * match, without CCH's real production value (N6) yet known.
- */
+/** The real local harness topic is provisioned at 12 partitions, not the 3 once assumed - CCH's real production value is not yet known. */
 const DEFAULT_KAFKA_PARTITIONS_CONSUMED_CONCURRENTLY = 12;
 /** Short, since a slow/unreachable alert destination must never hold up the pipeline it's reporting on - delivery itself is fire-and-forget regardless. */
 const DEFAULT_ALERT_WEBHOOK_TIMEOUT_MS = 3000;
 const NO_BROKERS = 0;
 
-/**
- * Bounds for `readNumber` (qa-review-findings.md F-07: every numeric setting
- * used to accept any finite number, including 0, negative, and
- * session-timeout-exceeding values - `PPA_TIMEOUT_MS=0` aborted every
- * delivery immediately, `*_REPROBE_INTERVAL_MS=0` tight-looped a `setTimeout`
- * reprobe against a live dependency, `PPA_MAX_RETRIES=-1` silently disabled
- * retries). One bound object per *kind* of setting, reused across the
- * PPA/PII/JWS domains that each carry their own independently-configured
- * instance of it, since the reasoning is identical across the three.
- */
+/** Bounds for `readNumber` - unbounded settings previously allowed e.g. `PPA_TIMEOUT_MS=0` (aborts every delivery) or negative retry counts. */
 interface NumberBounds {
   readonly min: number;
   readonly max: number;
@@ -81,7 +56,7 @@ const PPA_TIMEOUT_MS_BOUNDS: NumberBounds = { min: 100, max: 60_000, integer: tr
 const ALERT_WEBHOOK_TIMEOUT_MS_BOUNDS: NumberBounds = { min: 100, max: 30_000, integer: true };
 /** kafkajs's own runner heartbeats between messages, not during one - a session timeout below a few seconds risks spurious rebalances even with no blocking burst in play at all. */
 const KAFKA_SESSION_TIMEOUT_MS_BOUNDS: NumberBounds = { min: 6_000, max: 3_600_000, integer: true };
-/** qa-review-findings.md F-08's own remediation: "integer, 1...64" - 1 is kafkajs's own current (undesirable) default, kept reachable rather than disallowed; 64 is far past any partition count this topic is realistically provisioned with. */
+/** 1 is kafkajs's own current default, kept reachable rather than disallowed; 64 is far past any partition count this topic is realistically provisioned with. */
 const KAFKA_PARTITIONS_CONSUMED_CONCURRENTLY_BOUNDS: NumberBounds = { min: 1, max: 64, integer: true };
 /** `retryBaseMs * 2^n` growth - see `retry-backoff.service.ts`'s own `EXPONENT_BASE`, mirrored here rather than imported so this module stays free of any dependency beyond pure config arithmetic. */
 const RETRY_EXPONENT_BASE = 2;
@@ -185,18 +160,12 @@ const loadKafka = (env: Environment): Configuration['kafka'] => {
   };
 };
 
-/**
- * `baseUrl` and the three cert paths carry no default (qa-review-findings.md
- * F-03) - an mTLS identity and address are security-relevant (N6,
- * engineering-rules.md §8: "never default a security-relevant setting").
- * The repo's own local-harness values live in `.env.template`
- * (`npm run certs:generate`), not here.
- */
+/** `baseUrl` and the three cert paths carry no default - an mTLS identity and address are security-relevant settings, never defaulted. */
 const loadPpa = (env: Environment): Configuration['ppa'] => {
   const baseUrl = readRequiredString(env, 'PPA_BASE_URL');
   return {
     baseUrl,
-    // qa-review-findings.md F-05: independent of, and defaulting to, baseUrl - see PpaConfig's own comment for why.
+    // Independent of, and defaulting to, baseUrl.
     healthBaseUrl: readString(env, 'PPA_HEALTH_BASE_URL', baseUrl),
     timeoutMs: readNumber(env, 'PPA_TIMEOUT_MS', DEFAULT_PPA_TIMEOUT_MS, PPA_TIMEOUT_MS_BOUNDS),
     maxRetries: readNumber(env, 'PPA_MAX_RETRIES', DEFAULT_PPA_MAX_RETRIES, RETRY_COUNT_BOUNDS),
@@ -214,13 +183,7 @@ const loadPpa = (env: Environment): Configuration['ppa'] => {
   };
 };
 
-/**
- * `publicKeyDir` has no default (qa-review-findings.md F-03) - a missing
- * value must not silently fall back to this repo's own local-harness key
- * directory. The retry/breaker fields are F-01's own config - see
- * `JwsConfig`'s own comment for why these are independent of `loadPii`'s
- * fields above despite mirroring their defaults.
- */
+/** `publicKeyDir` has no default - a missing value must not silently fall back to this repo's own local-harness key directory. */
 const loadJws = (env: Environment): Configuration['jws'] => ({
   publicKeyDir: readRequiredString(env, 'JWS_PUBLIC_KEY_DIR'),
   maxRetries: readNumber(env, 'JWS_MAX_RETRIES', DEFAULT_JWS_MAX_RETRIES, RETRY_COUNT_BOUNDS),
@@ -232,9 +195,6 @@ const loadJws = (env: Environment): Configuration['jws'] => ({
     CIRCUIT_BREAKER_THRESHOLD_BOUNDS,
   ),
   reprobeIntervalMs: readNumber(env, 'JWS_REPROBE_INTERVAL_MS', DEFAULT_JWS_REPROBE_INTERVAL_MS, INTERVAL_MS_BOUNDS),
-  // Not named in qa-review-remediation.md's own F-07 table - added by F-01's
-  // watch-retry follow-on after that table was written. Same "never a tight
-  // loop against a live dependency" reasoning as every other interval here.
   watchRetryIntervalMs: readNumber(env, 'JWS_WATCH_RETRY_INTERVAL_MS', DEFAULT_JWS_WATCH_RETRY_INTERVAL_MS, INTERVAL_MS_BOUNDS),
   reloadDebounceMs: readNumber(env, 'JWS_RELOAD_DEBOUNCE_MS', DEFAULT_JWS_RELOAD_DEBOUNCE_MS, INTERVAL_MS_BOUNDS),
 });
@@ -259,35 +219,14 @@ const loadAlert = (env: Environment): Configuration['alert'] => ({
   webhookTimeoutMs: readNumber(env, 'ALERT_WEBHOOK_TIMEOUT_MS', DEFAULT_ALERT_WEBHOOK_TIMEOUT_MS, ALERT_WEBHOOK_TIMEOUT_MS_BOUNDS),
 });
 
-/**
- * The worst-case time one record's processing can block inside `eachMessage`
- * before kafkajs's runner gets a chance to heartbeat again (qa-review-findings.md
- * F-07/F-08 - F-08's own fix, heartbeating mid-burst, is what actually
- * removes the eviction risk; until it lands, this is the only thing standing
- * between a long burst and the broker evicting this consumer mid-record).
- * Mirrors `retry-backoff.service.ts`'s full-jitter ceiling: attempt `n`'s
- * delay is drawn from `[0, retryBaseMs * 2^(n-1)]`, so `maxRetries` attempts'
- * ceilings sum to `retryBaseMs * (2^maxRetries - 1)`. The PII/JWS local-
- * dependency bursts (`runTransientRetryBurst`) do no I/O per attempt; the PPA
- * burst (`runPpaRetryBurst`) does - each of its `maxRetries + 1` attempts
- * (the initial delivery plus each retry) is a real HTTP round trip bounded by
- * `timeoutMs`.
- */
+/** Worst-case block time inside `eachMessage`, mirroring `retry-backoff.service.ts`'s full-jitter ceiling: `retryBaseMs * (2^maxRetries - 1)`. */
 const computeLocalDependencyBurstMaxMs = (retry: Pick<Configuration['pii'], 'maxRetries' | 'retryBaseMs'>): number =>
   retry.retryBaseMs * (RETRY_EXPONENT_BASE ** retry.maxRetries - 1);
 
 const computePpaBurstMaxMs = (ppa: Pick<Configuration['ppa'], 'maxRetries' | 'retryBaseMs' | 'timeoutMs'>): number =>
   ppa.retryBaseMs * (RETRY_EXPONENT_BASE ** ppa.maxRetries - 1) + (ppa.maxRetries + 1) * ppa.timeoutMs;
 
-/**
- * A single record can incur a PII (or JWS) local-dependency burst and *then*
- * a PPA delivery burst, sequentially, inside the same `eachMessage` call
- * (`resolveTransient` checks JWS, then PII, then falls through to PPA
- * delivery - `ingestion-consumer.service.ts`'s own module comment). Refusing
- * to start when either combined worst case exceeds `sessionTimeoutMs` turns a
- * silent, load-dependent consumer-group eviction into a boot-time config
- * error naming exactly which settings to change.
- */
+/** Refuses to start when a combined PII/JWS + PPA burst could exceed `sessionTimeoutMs`, turning a silent runtime eviction into a boot-time config error. */
 const assertRetryBurstsFitSessionTimeout = (config: Configuration): void => {
   const ppaBurstMaxMs = computePpaBurstMaxMs(config.ppa);
   const piiBurstMaxMs = computeLocalDependencyBurstMaxMs(config.pii);

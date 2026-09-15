@@ -1,20 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * A consecutive-failure circuit breaker. Tracks one thing: a run of
- * consecutive failures against whatever threshold its owner configures.
- *
- * **Shared by two failure domains that scope it differently, left to the
- * caller.** The PII secret is a single in-process resource every partition
- * reads identically, so it gets **one process-wide instance**. A PPA
- * delivery failure can genuinely differ partition to partition, so
- * `PpaCircuitBreaker` instead holds **one instance per partition**. This
- * class itself is neutral to both - it only counts what its owner feeds it.
- *
- * Does no I/O and holds no logger - a pure state machine over one integer
- * and one boolean; the caller decides what to log from the transition it
- * returns. Instances are built once and injected, never a module-level
- * singleton.
+ * A consecutive-failure circuit breaker, neutral to scope - callers choose one process-wide
+ * instance (PII secret) or one per partition (`PpaCircuitBreaker`). Pure state machine, no I/O.
  */
 
 export interface FailureTransition {
