@@ -171,12 +171,25 @@ const registerSignalHandlers = (service: Service): void => {
   process.on('SIGTERM', onSignal('SIGTERM'));
   process.on('SIGINT', onSignal('SIGINT'));
 
+  // Node's documented contract for uncaughtException is "perform synchronous cleanup and
+  // exit" - continuing leaves the process in an undefined state (engineering-rules.md §6.1,
+  // qa-review-findings.md F-09). Exit lets the orchestrator restart a clean instance rather
+  // than leave this one running degraded with /health/live still reporting UP.
   process.on('uncaughtException', (err) => {
-    service.logger.error('uncaughtException', err, { serviceOperation: 'process' });
+    service.logger.error('uncaughtException - exiting; the orchestrator restarts a clean instance', err, {
+      serviceOperation: 'process',
+    });
+    process.exit(EXIT_CODE_ERROR);
   });
 
+  // Until F-10/F-11 remove the floating reprobe promises that are the realistic source of an
+  // unhandled rejection here, treat it the same as uncaughtException rather than continuing in
+  // a state where that reprobe chain may have silently died.
   process.on('unhandledRejection', (err) => {
-    service.logger.error(`unhandledRejection: ${util.inspect(err)}`, err, { serviceOperation: 'process' });
+    service.logger.error(`unhandledRejection: ${util.inspect(err)} - exiting; the orchestrator restarts a clean instance`, err, {
+      serviceOperation: 'process',
+    });
+    process.exit(EXIT_CODE_ERROR);
   });
 };
 
