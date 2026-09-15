@@ -36,6 +36,18 @@ const DEFAULT_JWS_RELOAD_DEBOUNCE_MS = 250;
 const DEFAULT_KAFKA_LAG_POLL_INTERVAL_MS = 10_000;
 /** kafkajs's own default, made explicit rather than left implicit (qa-review-findings.md F-07) - `loadConfiguration` validates the retry settings above against this value. */
 const DEFAULT_KAFKA_SESSION_TIMEOUT_MS = 30_000;
+/**
+ * kafkajs's own default is 1 (qa-review-findings.md F-08). The remediation
+ * doc's own suggested default cited "the scenario library's own 3-partition
+ * topic" - checked against `docker-compose.dev.yml` and
+ * `tools/scenario-library/harness.ts`'s own `PARTITIONS` constant while
+ * building this, and the real local harness topic is provisioned at 12
+ * partitions (deliberately: the highest `partitionID` across the 500-record
+ * export, plus one), not 3. 12 is used here instead, so this default
+ * actually delivers full concurrency against the harness it is meant to
+ * match, without CCH's real production value (N6) yet known.
+ */
+const DEFAULT_KAFKA_PARTITIONS_CONSUMED_CONCURRENTLY = 12;
 /** Short, since a slow/unreachable alert destination must never hold up the pipeline it's reporting on - delivery itself is fire-and-forget regardless. */
 const DEFAULT_ALERT_WEBHOOK_TIMEOUT_MS = 3000;
 const NO_BROKERS = 0;
@@ -69,6 +81,8 @@ const PPA_TIMEOUT_MS_BOUNDS: NumberBounds = { min: 100, max: 60_000, integer: tr
 const ALERT_WEBHOOK_TIMEOUT_MS_BOUNDS: NumberBounds = { min: 100, max: 30_000, integer: true };
 /** kafkajs's own runner heartbeats between messages, not during one - a session timeout below a few seconds risks spurious rebalances even with no blocking burst in play at all. */
 const KAFKA_SESSION_TIMEOUT_MS_BOUNDS: NumberBounds = { min: 6_000, max: 3_600_000, integer: true };
+/** qa-review-findings.md F-08's own remediation: "integer, 1...64" - 1 is kafkajs's own current (undesirable) default, kept reachable rather than disallowed; 64 is far past any partition count this topic is realistically provisioned with. */
+const KAFKA_PARTITIONS_CONSUMED_CONCURRENTLY_BOUNDS: NumberBounds = { min: 1, max: 64, integer: true };
 /** `retryBaseMs * 2^n` growth - see `retry-backoff.service.ts`'s own `EXPONENT_BASE`, mirrored here rather than imported so this module stays free of any dependency beyond pure config arithmetic. */
 const RETRY_EXPONENT_BASE = 2;
 
@@ -162,6 +176,12 @@ const loadKafka = (env: Environment): Configuration['kafka'] => {
     auditTopic: enabled ? readRequiredString(env, 'KAFKA_AUDIT_TOPIC') : readString(env, 'KAFKA_AUDIT_TOPIC', 'topic-event-audit'),
     lagPollIntervalMs: readNumber(env, 'KAFKA_LAG_POLL_INTERVAL_MS', DEFAULT_KAFKA_LAG_POLL_INTERVAL_MS, INTERVAL_MS_BOUNDS),
     sessionTimeoutMs: readNumber(env, 'KAFKA_SESSION_TIMEOUT_MS', DEFAULT_KAFKA_SESSION_TIMEOUT_MS, KAFKA_SESSION_TIMEOUT_MS_BOUNDS),
+    partitionsConsumedConcurrently: readNumber(
+      env,
+      'KAFKA_PARTITIONS_CONSUMED_CONCURRENTLY',
+      DEFAULT_KAFKA_PARTITIONS_CONSUMED_CONCURRENTLY,
+      KAFKA_PARTITIONS_CONSUMED_CONCURRENTLY_BOUNDS,
+    ),
   };
 };
 

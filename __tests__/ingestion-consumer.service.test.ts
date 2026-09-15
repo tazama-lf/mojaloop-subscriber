@@ -41,6 +41,10 @@ const toMessage = (record: AuditRecordBody, partition = 2, offset = '76316'): Co
   value: JSON.stringify(record),
   headers: {},
   timestamp: '1786460417130',
+  // qa-review-findings.md F-08: a fresh mock per message, so a test asserting
+  // it was called during one record's retry burst is never polluted by
+  // another record's own heartbeat calls.
+  heartbeat: jest.fn().mockResolvedValue(undefined),
 });
 
 type MockKafka = jest.Mocked<Pick<KafkaConnection, 'advance' | 'pause' | 'resume'>>;
@@ -225,7 +229,7 @@ describe("createIngestionHandler - advances the offset unconditionally, logs dis
       ppaBreaker: buildPpaBreaker(),
     });
 
-    await handler({ partition: 2, offset: '76316', key: null, value: null, headers: {}, timestamp: '1' });
+    await handler({ partition: 2, offset: '76316', key: null, value: null, headers: {}, timestamp: '1', heartbeat: jest.fn() });
 
     // No `eventType` here, deliberately: parsing failed before classification ever ran.
     expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('Unreadable record'), undefined, {
@@ -669,6 +673,20 @@ describe('createIngestionHandler - the PPA delivery retry burst for a transient 
     expect(ppaClient.deliver).toHaveBeenCalledTimes(3); // 1 initial attempt + 2 retries
     expect(kafka.advance).not.toHaveBeenCalled();
     expect(kafka.pause).toHaveBeenCalledWith(2);
+  });
+
+  it("heartbeats kafkajs mid-burst rather than relying solely on the F-07 session-timeout margin (qa-review-findings.md F-08) - once per retry, after that retry's own backoff delay", async () => {
+    const kafka = buildKafka();
+    const logger = buildLogger();
+    const ppaClient = buildPpaClient({ outcome: 'server-error', status: 503, body: '' });
+    const handler = buildForwardingHandler(ppaClient, kafka, logger, buildPpaRetryConfig({ maxRetries: 2 }));
+    const message = toMessage(findRecord(cases, 'postQuotes', 'start'));
+
+    const settled = handler(message);
+    await jest.advanceTimersByTimeAsync(1);
+    await settled;
+
+    expect(message.heartbeat).toHaveBeenCalledTimes(2); // one per retry - never on the initial, un-retried attempt
   });
 
   it('stops retrying the moment a retry itself turns permanent (client-error) - does not spend its remaining attempts on it, and advances rather than pausing (US-MLA-07 AC)', async () => {
@@ -1269,6 +1287,38 @@ describe('createIngestionHandler - PII secret retry, park, and circuit breaker (
     // Below the threshold (5) after just the burst's own single count - no trip yet.
     expect(logger.error).not.toHaveBeenCalledWith(expect.stringContaining('Circuit breaker tripped'), undefined, piiContext);
     expect(alert.raiseBreakerTripAlert).not.toHaveBeenCalled();
+    verifySpy.mockRestore();
+  });
+
+  it('heartbeats kafkajs mid-burst rather than relying solely on the F-07 session-timeout margin (qa-review-findings.md F-08) - once per retry, none of which do their own I/O', async () => {
+    const kafka = buildKafka();
+    const logger = buildLogger();
+    const breaker = buildBreaker(5);
+    const config = buildPiiRetryConfig({ circuitBreakerThreshold: 5 });
+    const secretStore = alwaysUnavailable();
+    const handler = createIngestionHandler({
+      kafka,
+      logger,
+      metrics: buildMetrics(),
+      alert: buildAlert(),
+      keyStore: buildKeyStore(),
+      secretStore,
+      jwsRetry: buildJwsRetryConfig(),
+      jwsBreaker: buildJwsBreaker(),
+      piiRetry: config,
+      piiBreaker: breaker,
+      ppaClient: buildPpaClient(),
+      ppaRetry: buildPpaRetryConfig(),
+      ppaBreaker: buildPpaBreaker(),
+    });
+    const verifySpy = jest.spyOn(jwsVerificationService, 'verifyJws').mockReturnValue({ outcome: 'valid' });
+    const message = toMessage(findRecord(cases, 'postQuotes', 'start'));
+
+    const settled = handler(message);
+    await flushBurst();
+    await settled;
+
+    expect(message.heartbeat).toHaveBeenCalledTimes(config.maxRetries); // one per retry - never on the initial, un-retried attempt
     verifySpy.mockRestore();
   });
 

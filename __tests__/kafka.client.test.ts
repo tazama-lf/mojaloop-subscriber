@@ -8,13 +8,15 @@ import type { Metrics } from '../src/interfaces/metrics.interface';
 type EachMessageCallback = (payload: {
   partition: number;
   message: { offset: string; key: Buffer | null; value: Buffer | null; headers: Record<string, unknown>; timestamp: string };
+  /** kafkajs's own real payload always carries this (qa-review-findings.md F-08) - required here too, not made optional for test convenience. */
+  heartbeat: () => Promise<void>;
 }) => Promise<void>;
 
 const mockConsumer = {
   connect: jest.fn<Promise<void>, []>(),
   disconnect: jest.fn<Promise<void>, []>(),
   subscribe: jest.fn<Promise<void>, [unknown]>(),
-  run: jest.fn<Promise<void>, [{ autoCommit: boolean; eachMessage: EachMessageCallback }]>(),
+  run: jest.fn<Promise<void>, [{ autoCommit: boolean; partitionsConsumedConcurrently: number; eachMessage: EachMessageCallback }]>(),
   commitOffsets: jest.fn<Promise<void>, [unknown]>(),
   pause: jest.fn(),
   resume: jest.fn(),
@@ -46,6 +48,7 @@ jest.mock('kafka-lz4-lite', () => ({ codec: jest.fn() }));
 
 const LAG_POLL_INTERVAL_MS = 10_000;
 const SESSION_TIMEOUT_MS = 30_000;
+const PARTITIONS_CONSUMED_CONCURRENTLY = 4;
 
 const config: KafkaConfig = {
   enabled: true,
@@ -56,6 +59,7 @@ const config: KafkaConfig = {
   auditTopic: 'topic-event-audit',
   lagPollIntervalMs: LAG_POLL_INTERVAL_MS,
   sessionTimeoutMs: SESSION_TIMEOUT_MS,
+  partitionsConsumedConcurrently: PARTITIONS_CONSUMED_CONCURRENTLY,
 };
 
 const logger: Logger = { log: jest.fn(), warn: jest.fn(), debug: jest.fn(), error: jest.fn() };
@@ -164,6 +168,17 @@ describe('KafkaClient', () => {
       expect(mockConsumer.run).toHaveBeenCalledWith(expect.objectContaining({ autoCommit: false }));
     });
 
+    it("runs with the configured partitionsConsumedConcurrently - kafkajs's own default of 1 couples one partition's retry burst to every other partition on this instance (qa-review-findings.md F-08)", async () => {
+      mockConsumer.run.mockResolvedValue(undefined);
+      const client = new KafkaClient(config, logger, buildMetrics());
+
+      await client.run(jest.fn<Promise<void>, [ConsumedMessage]>());
+
+      expect(mockConsumer.run).toHaveBeenCalledWith(
+        expect.objectContaining({ partitionsConsumedConcurrently: PARTITIONS_CONSUMED_CONCURRENTLY }),
+      );
+    });
+
     it('translates a kafkajs message into a ConsumedMessage and hands it to the handler', async () => {
       mockConsumer.run.mockImplementation(async ({ eachMessage }) => {
         await eachMessage({
@@ -175,6 +190,7 @@ describe('KafkaClient', () => {
             headers: { 'fspiop-source': Buffer.from('test-egp-dfsp'), traceparent: 'already-a-string', missing: undefined },
             timestamp: '1786460417130',
           },
+          heartbeat: jest.fn(),
         });
       });
       const client = new KafkaClient(config, logger, buildMetrics());
@@ -182,14 +198,35 @@ describe('KafkaClient', () => {
 
       await client.run(handler);
 
-      expect(handler).toHaveBeenCalledWith({
-        partition: 2,
-        offset: '76316',
-        key: 'a580cd32c3e1dab6c8339d2f499afdfd',
-        value: '{"content":{}}',
-        headers: { 'fspiop-source': 'test-egp-dfsp', traceparent: 'already-a-string', missing: undefined },
-        timestamp: '1786460417130',
+      expect(handler).toHaveBeenCalledWith(
+        expect.objectContaining({
+          partition: 2,
+          offset: '76316',
+          key: 'a580cd32c3e1dab6c8339d2f499afdfd',
+          value: '{"content":{}}',
+          headers: { 'fspiop-source': 'test-egp-dfsp', traceparent: 'already-a-string', missing: undefined },
+          timestamp: '1786460417130',
+        }),
+      );
+    });
+
+    it("surfaces kafkajs's own per-call heartbeat on the ConsumedMessage - calling it reaches the real kafkajs function, not a no-op (qa-review-findings.md F-08)", async () => {
+      const kafkaHeartbeat = jest.fn<Promise<void>, []>().mockResolvedValue(undefined);
+      mockConsumer.run.mockImplementation(async ({ eachMessage }) => {
+        await eachMessage({
+          partition: 0,
+          message: { offset: '1', key: null, value: null, headers: {}, timestamp: '1' },
+          heartbeat: kafkaHeartbeat,
+        });
       });
+      const client = new KafkaClient(config, logger, buildMetrics());
+      const handler = jest.fn<Promise<void>, [ConsumedMessage]>().mockResolvedValue(undefined);
+
+      await client.run(handler);
+      const [consumed] = handler.mock.calls[0] as [ConsumedMessage];
+      await consumed.heartbeat();
+
+      expect(kafkaHeartbeat).toHaveBeenCalledTimes(1);
     });
 
     it('reports a null key and value rather than the string "null" (party-lookup GETs and similar carry no body)', async () => {
@@ -197,6 +234,7 @@ describe('KafkaClient', () => {
         await eachMessage({
           partition: 0,
           message: { offset: '1', key: null, value: null, headers: {}, timestamp: '1' },
+          heartbeat: jest.fn(),
         });
       });
       const client = new KafkaClient(config, logger, buildMetrics());
@@ -212,6 +250,7 @@ describe('KafkaClient', () => {
         await eachMessage({
           partition: 0,
           message: { offset: '1', key: null, value: null, headers: undefined as unknown as Record<string, unknown>, timestamp: '1' },
+          heartbeat: jest.fn(),
         });
       });
       const client = new KafkaClient(config, logger, buildMetrics());
@@ -227,6 +266,7 @@ describe('KafkaClient', () => {
         await eachMessage({
           partition: 0,
           message: { offset: '1', key: null, value: null, headers: { repeated: [Buffer.from('first'), 'second'] }, timestamp: '1' },
+          heartbeat: jest.fn(),
         });
       });
       const client = new KafkaClient(config, logger, buildMetrics());

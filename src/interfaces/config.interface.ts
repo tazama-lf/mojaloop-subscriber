@@ -22,6 +22,18 @@ export interface KafkaConfig {
    * exceed this.
    */
   sessionTimeoutMs: number;
+  /**
+   * Passed to kafkajs's `consumer.run({ partitionsConsumedConcurrently })`
+   * (qa-review-findings.md F-08) - kafkajs's own default of 1 means the
+   * `await` inside `eachMessage` for a retry burst on one partition blocks
+   * every other partition too, coupling unrelated corridors' latency to
+   * whichever one happens to be having a transient PPA/PII/JWS problem.
+   * kafkajs still processes one message at a time *within* a partition, so
+   * raising this changes nothing about per-partition ordering. N6: the
+   * topic's real partition count is CCH's to state, not a value this
+   * codebase should guess or hardcode from.
+   */
+  partitionsConsumedConcurrently: number;
 }
 
 /**

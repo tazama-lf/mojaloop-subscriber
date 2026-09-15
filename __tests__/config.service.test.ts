@@ -54,6 +54,8 @@ describe('loadConfiguration', () => {
       expect(config.kafka.lagPollIntervalMs).toBe(10_000);
       // kafkajs's own default, made explicit (qa-review-findings.md F-07).
       expect(config.kafka.sessionTimeoutMs).toBe(30_000);
+      // The real local harness topic has 12 partitions (docker-compose.dev.yml), not the remediation doc's cited 3 (qa-review-findings.md F-08).
+      expect(config.kafka.partitionsConsumedConcurrently).toBe(12);
     });
 
     it('defaults the audit topic to the confirmed topic name, not the POC placeholder', () => {
@@ -167,6 +169,7 @@ describe('loadConfiguration', () => {
         PII_CIRCUIT_BREAKER_THRESHOLD: '7',
         PII_REPROBE_INTERVAL_MS: '15000',
         KAFKA_LAG_POLL_INTERVAL_MS: '5000',
+        KAFKA_PARTITIONS_CONSUMED_CONCURRENTLY: '8',
       });
 
       expect(config.functionName).toBe('mla-one');
@@ -179,6 +182,7 @@ describe('loadConfiguration', () => {
       expect(config.kafka.fromBeginning).toBe(true);
       expect(config.kafka.lagPollIntervalMs).toBe(5000);
       expect(config.kafka.sessionTimeoutMs).toBe(100_000);
+      expect(config.kafka.partitionsConsumedConcurrently).toBe(8);
       expect(config.ppa.baseUrl).toBe('https://ppa.internal:8443');
       expect(config.ppa.healthBaseUrl).toBe('http://ppa-health.internal:8080');
       expect(config.ppa.timeoutMs).toBe(2500);
@@ -321,6 +325,8 @@ describe('loadConfiguration', () => {
       ['ALERT_WEBHOOK_TIMEOUT_MS', '30001', 'between 100 and 30000'],
       ['KAFKA_SESSION_TIMEOUT_MS', '5999', 'between 6000 and 3600000'],
       ['KAFKA_SESSION_TIMEOUT_MS', '3600001', 'between 6000 and 3600000'],
+      ['KAFKA_PARTITIONS_CONSUMED_CONCURRENTLY', '0', 'between 1 and 64'], // qa-review-findings.md F-08
+      ['KAFKA_PARTITIONS_CONSUMED_CONCURRENTLY', '65', 'between 1 and 64'],
     ])('rejects %s=%s naming the variable and its bound', (name, value, messageFragment) => {
       expect(() => loadConfiguration({ ...minimalSecurityConfig, [name]: value })).toThrow(`Environment variable ${name} must be`);
       expect(() => loadConfiguration({ ...minimalSecurityConfig, [name]: value })).toThrow(messageFragment);

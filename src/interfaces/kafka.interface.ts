@@ -20,6 +20,16 @@ export interface ConsumedMessage {
   value: string | null;
   headers: Record<string, string | undefined>;
   timestamp: string;
+  /**
+   * kafkajs's own per-`eachMessage`-call heartbeat, surfaced so a handler's
+   * blocking retry burst can call it mid-burst rather than depending solely
+   * on the broker session timeout not being exceeded (qa-review-findings.md
+   * F-08). Runner-scoped, not message-scoped - safe to call from a later
+   * async context recovering this same record (a reprobe tick), and cheap to
+   * call more often than needed since kafkajs rate-limits it internally to
+   * `heartbeatInterval`.
+   */
+  heartbeat: () => Promise<void>;
 }
 
 export type MessageHandler = (message: ConsumedMessage) => Promise<void>;

@@ -46,6 +46,7 @@ export class KafkaClient implements KafkaConnection {
   private readonly groupId: string;
   private readonly fromBeginning: boolean;
   private readonly lagPollIntervalMs: number;
+  private readonly partitionsConsumedConcurrently: number;
   private connected = false;
   private lagPollTimer?: ReturnType<typeof setInterval>;
 
@@ -56,6 +57,7 @@ export class KafkaClient implements KafkaConnection {
     this.groupId = config.groupId;
     this.fromBeginning = config.fromBeginning;
     this.lagPollIntervalMs = config.lagPollIntervalMs;
+    this.partitionsConsumedConcurrently = config.partitionsConsumedConcurrently;
     this.kafka = new Kafka({
       clientId: config.clientId,
       brokers: config.brokers,
@@ -108,7 +110,14 @@ export class KafkaClient implements KafkaConnection {
   async run(onMessage: MessageHandler): Promise<void> {
     await this.consumer.run({
       autoCommit: false,
-      eachMessage: async ({ partition, message }) => {
+      // qa-review-findings.md F-08: kafkajs's own default is 1, which means
+      // the `await` inside `eachMessage` for a retry burst on one partition
+      // blocks every other partition on this instance too. kafkajs still
+      // processes one message at a time *within* a partition, so raising
+      // this changes nothing about per-partition ordering.
+      partitionsConsumedConcurrently: this.partitionsConsumedConcurrently,
+      eachMessage: async (payload) => {
+        const { partition, message } = payload;
         const consumed: ConsumedMessage = {
           partition,
           offset: message.offset,
@@ -116,6 +125,17 @@ export class KafkaClient implements KafkaConnection {
           value: message.value?.toString() ?? null,
           headers: Object.fromEntries(Object.entries(message.headers ?? {}).map(([key, value]) => [key, headerToString(value)])),
           timestamp: message.timestamp,
+          // qa-review-findings.md F-08: surfaced so a blocking retry burst
+          // (`ingestion-consumer.service.ts`'s own `runTransientRetryBurst`/
+          // `runPpaRetryBurst`) can heartbeat mid-burst rather than relying
+          // solely on the session-timeout margin `config.service.ts`'s
+          // cross-field invariant (F-07) computes. Called through `payload`
+          // rather than a destructured reference - kafkajs types `heartbeat`
+          // as a method, and extracting it unbound risks losing its `this`
+          // even though this particular implementation happens not to need one.
+          heartbeat: async () => {
+            await payload.heartbeat();
+          },
         };
         await onMessage(consumed);
       },

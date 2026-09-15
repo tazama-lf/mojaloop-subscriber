@@ -252,7 +252,7 @@ const resolveOutcome = async (
     // still-transient result after the retry burst parks the event.
     let delivery = await deliver(outcome.envelope);
     if (isPpaTransient(delivery)) {
-      delivery = await runPpaRetryBurst(delivery, outcome.envelope, deliver, ppaRetry);
+      delivery = await runPpaRetryBurst(delivery, outcome.envelope, deliver, { ...ppaRetry, heartbeat: message.heartbeat });
     }
 
     if (delivery.outcome === 'client-error') {
@@ -329,8 +329,17 @@ const isDomainUnavailable = <R extends TransientDependencyDomain['reason']>(
  * The initial, blocking retry sequence for one event, against one domain -
  * up to `domain.retry.maxRetries` further attempts, exponential backoff with
  * genuinely random jitter under 1s/2s/4s ceilings. Blocking `eachMessage`
- * for this short a sequence is safe and simpler than pausing/resuming for it
- * - kafkajs's own session-timeout default is well above this.
+ * for this short a sequence is safe - kafkajs's own session-timeout default
+ * is well above this, and `config.service.ts`'s own cross-field invariant
+ * (qa-review-findings.md F-07) refuses to boot a combination where it is not.
+ * `heartbeat` is called after every backoff delay so a longer-than-usual
+ * burst (a generous `*_MAX_RETRIES`/`*_RETRY_BASE_MS`) never risks the
+ * broker evicting this consumer mid-burst on its own, independently of
+ * whether the session-timeout margin happens to cover it - kafkajs rate-
+ * limits its own `heartbeat()` to `heartbeatInterval` internally, so calling
+ * it every iteration costs nothing on the iterations it is a no-op
+ * (qa-review-findings.md F-08; `partitionsConsumedConcurrently`, this
+ * function's other half, is `KafkaClient`'s own concern, not this handler's).
  * `parkAndReprobeTransient` takes over once this is exhausted, so an outage
  * of *unknown* duration never blocks `eachMessage`.
  */
@@ -338,10 +347,12 @@ const runTransientRetryBurst = async (
   initialOutcome: EnvelopePipelineOutcome,
   attempt: () => EnvelopePipelineOutcome,
   domain: TransientDependencyDomain,
+  heartbeat: () => Promise<void>,
 ): Promise<EnvelopePipelineOutcome> => {
   let outcome = initialOutcome;
   for (let attemptNumber = 1; attemptNumber <= domain.retry.maxRetries; attemptNumber += 1) {
     await delay(computeBackoffMs(attemptNumber, { baseMs: domain.retry.retryBaseMs }));
+    await heartbeat();
     outcome = attempt();
     if (!isDomainUnavailable(outcome, domain.reason)) {
       domain.breaker.recordSuccess();
@@ -400,7 +411,7 @@ const resolveTransient = async (
   for (const domain of domains) {
     if (!isDomainUnavailable(outcome, domain.reason)) continue;
 
-    const afterBurst = await runTransientRetryBurst(outcome, ctx.attempt, domain);
+    const afterBurst = await runTransientRetryBurst(outcome, ctx.attempt, domain, ctx.message.heartbeat);
     if (isDomainUnavailable(afterBurst, domain.reason)) {
       parkAndReprobeTransient({
         domain,
@@ -469,16 +480,24 @@ const isPpaTransient = (delivery: PpaDeliveryResult): delivery is PpaTransientRe
  *
  * Takes `deliver` (already wrapped to record the delivery-outcome metric),
  * not the raw `PpaClient` - every retry is a real HTTP round trip and counts.
+ *
+ * `config.heartbeat` is called after every backoff delay, same reasoning and
+ * same kafkajs rate-limiting as `runTransientRetryBurst`'s own
+ * (qa-review-findings.md F-08) - this burst's own per-attempt `timeoutMs` on
+ * top of the backoff delay is exactly the shape that most needs it. Bundled
+ * into `config` alongside `maxRetries`/`retryBaseMs`, rather than its own
+ * parameter, to stay under the file's own max-params limit.
  */
 const runPpaRetryBurst = async (
   initialDelivery: PpaDeliveryResult,
   envelope: EventEnvelope,
   deliver: Deliver,
-  config: Pick<Configuration['ppa'], 'maxRetries' | 'retryBaseMs'>,
+  config: Pick<Configuration['ppa'], 'maxRetries' | 'retryBaseMs'> & { readonly heartbeat: () => Promise<void> },
 ): Promise<PpaDeliveryResult> => {
   let delivery = initialDelivery;
   for (let attemptNumber = 1; attemptNumber <= config.maxRetries && isPpaTransient(delivery); attemptNumber += 1) {
     await delay(computeBackoffMs(attemptNumber, { baseMs: config.retryBaseMs }));
+    await config.heartbeat();
     delivery = await deliver(envelope);
   }
   return delivery;
