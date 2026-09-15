@@ -52,6 +52,8 @@ describe('loadConfiguration', () => {
       expect(config.kafka.fromBeginning).toBe(false);
       // Phase 6 (`plan.md` §9): the mla_consumer_lag poll interval.
       expect(config.kafka.lagPollIntervalMs).toBe(10_000);
+      // kafkajs's own default, made explicit (qa-review-findings.md F-07).
+      expect(config.kafka.sessionTimeoutMs).toBe(30_000);
     });
 
     it('defaults the audit topic to the confirmed topic name, not the POC placeholder', () => {
@@ -137,6 +139,11 @@ describe('loadConfiguration', () => {
         LOG_PRETTY: 'true',
         KAFKA_CLIENT_ID: 'mla-client',
         KAFKA_FROM_BEGINNING: 'true',
+        // Large enough to accommodate the PII/PPA and JWS/PPA retry-burst
+        // sums below (qa-review-findings.md F-07's cross-field invariant) -
+        // this test is about every field taking its supplied value, not
+        // about the invariant itself, which has its own dedicated tests.
+        KAFKA_SESSION_TIMEOUT_MS: '100000',
         PPA_BASE_URL: 'https://ppa.internal:8443',
         PPA_HEALTH_BASE_URL: 'http://ppa-health.internal:8080',
         PPA_TIMEOUT_MS: '2500',
@@ -171,6 +178,7 @@ describe('loadConfiguration', () => {
       expect(config.kafka.clientId).toBe('mla-client');
       expect(config.kafka.fromBeginning).toBe(true);
       expect(config.kafka.lagPollIntervalMs).toBe(5000);
+      expect(config.kafka.sessionTimeoutMs).toBe(100_000);
       expect(config.ppa.baseUrl).toBe('https://ppa.internal:8443');
       expect(config.ppa.healthBaseUrl).toBe('http://ppa-health.internal:8080');
       expect(config.ppa.timeoutMs).toBe(2500);
@@ -281,6 +289,105 @@ describe('loadConfiguration', () => {
 
     it('rejects an unrecognised log level rather than falling back to info', () => {
       expect(() => loadConfiguration({ LOG_LEVEL: 'chatty' })).toThrow('Environment variable LOG_LEVEL must be one of');
+    });
+  });
+
+  describe('numeric bounds (qa-review-findings.md F-07: 0, negative, and session-timeout-exceeding values used to be accepted)', () => {
+    it.each([
+      // [variable, value, fragment of the expected message]
+      ['PPA_MAX_RETRIES', '-1', 'between 0 and 10'], // finding's own example: "retries silently disabled"
+      ['PPA_MAX_RETRIES', '11', 'between 0 and 10'],
+      ['PPA_MAX_RETRIES', '3.5', 'an integer between 0 and 10'],
+      ['PII_MAX_RETRIES', '-1', 'between 0 and 10'],
+      ['JWS_MAX_RETRIES', '-1', 'between 0 and 10'],
+      ['PPA_RETRY_BASE_MS', '5', 'between 10 and 30000'],
+      ['PPA_RETRY_BASE_MS', '30001', 'between 10 and 30000'],
+      ['PII_RETRY_BASE_MS', '5', 'between 10 and 30000'],
+      ['JWS_RETRY_BASE_MS', '5', 'between 10 and 30000'],
+      ['PPA_CIRCUIT_BREAKER_THRESHOLD', '0', 'between 1 and 1000'], // finding: "breaker trips on the first failure"
+      ['PPA_CIRCUIT_BREAKER_THRESHOLD', '1001', 'between 1 and 1000'],
+      ['PII_CIRCUIT_BREAKER_THRESHOLD', '0', 'between 1 and 1000'],
+      ['JWS_CIRCUIT_BREAKER_THRESHOLD', '0', 'between 1 and 1000'],
+      ['PPA_REPROBE_INTERVAL_MS', '0', 'between 100 and 3600000'], // finding: "a tight loop of POSTs against PPA"
+      ['PPA_REPROBE_INTERVAL_MS', '3600001', 'between 100 and 3600000'],
+      ['PII_REPROBE_INTERVAL_MS', '0', 'between 100 and 3600000'],
+      ['JWS_REPROBE_INTERVAL_MS', '0', 'between 100 and 3600000'],
+      ['KAFKA_LAG_POLL_INTERVAL_MS', '0', 'between 100 and 3600000'], // finding: "a tight loop against the broker admin API"
+      ['JWS_WATCH_RETRY_INTERVAL_MS', '0', 'between 100 and 3600000'], // added by F-01, not in the original F-07 table - same reasoning
+      ['JWS_RELOAD_DEBOUNCE_MS', '0', 'between 100 and 3600000'], // added by F-06, not in the original F-07 table - same reasoning
+      ['PPA_TIMEOUT_MS', '50', 'between 100 and 60000'], // finding: "every delivery aborts immediately"
+      ['PPA_TIMEOUT_MS', '60001', 'between 100 and 60000'],
+      ['ALERT_WEBHOOK_TIMEOUT_MS', '-5', 'between 100 and 30000'], // finding's own example
+      ['ALERT_WEBHOOK_TIMEOUT_MS', '30001', 'between 100 and 30000'],
+      ['KAFKA_SESSION_TIMEOUT_MS', '5999', 'between 6000 and 3600000'],
+      ['KAFKA_SESSION_TIMEOUT_MS', '3600001', 'between 6000 and 3600000'],
+    ])('rejects %s=%s naming the variable and its bound', (name, value, messageFragment) => {
+      expect(() => loadConfiguration({ ...minimalSecurityConfig, [name]: value })).toThrow(`Environment variable ${name} must be`);
+      expect(() => loadConfiguration({ ...minimalSecurityConfig, [name]: value })).toThrow(messageFragment);
+    });
+
+    it.each([
+      ['PPA_CIRCUIT_BREAKER_THRESHOLD', '1', '1000'],
+      ['PPA_REPROBE_INTERVAL_MS', '100', '3600000'],
+    ])('accepts %s at its own min (%s) and max (%s) bound, inclusive - neither feeds the retry-burst invariant below', (name, min, max) => {
+      expect(() => loadConfiguration({ ...minimalSecurityConfig, [name]: min })).not.toThrow();
+      expect(() => loadConfiguration({ ...minimalSecurityConfig, [name]: max })).not.toThrow();
+    });
+
+    it('accepts KAFKA_SESSION_TIMEOUT_MS at its own max bound, with the shipped default retry settings', () => {
+      expect(() => loadConfiguration({ ...minimalSecurityConfig, KAFKA_SESSION_TIMEOUT_MS: '3600000' })).not.toThrow();
+    });
+
+    it('accepts KAFKA_SESSION_TIMEOUT_MS at its own min bound, once every *_MAX_RETRIES is also at its own min - the two bounds are each independently satisfiable, just not jointly at every combination (the invariant below governs that)', () => {
+      const env: Environment = {
+        ...minimalSecurityConfig,
+        KAFKA_SESSION_TIMEOUT_MS: '6000',
+        PPA_MAX_RETRIES: '0',
+        PII_MAX_RETRIES: '0',
+        JWS_MAX_RETRIES: '0',
+      };
+      expect(() => loadConfiguration(env)).not.toThrow();
+    });
+  });
+
+  describe("retry-burst vs KAFKA_SESSION_TIMEOUT_MS (qa-review-findings.md F-07's cross-field invariant)", () => {
+    it('refuses to resolve when the PII + PPA worst-case burst exceeds the session timeout', () => {
+      const env: Environment = {
+        ...minimalSecurityConfig,
+        PII_MAX_RETRIES: '5',
+        PII_RETRY_BASE_MS: '2000', // burst ceiling: 2000 * (2^5 - 1) = 62000ms
+        // PPA at its own defaults: 1000 * (2^3 - 1) + 4 * 2000 = 15000ms; sum 77000ms > default 30000ms session timeout.
+      };
+
+      expect(() => loadConfiguration(env)).toThrow(/PII_\* and PPA_\* retry settings can block eachMessage for up to 77000ms/);
+      expect(() => loadConfiguration(env)).toThrow('KAFKA_SESSION_TIMEOUT_MS (30000ms)');
+    });
+
+    it('refuses to resolve when the JWS + PPA worst-case burst exceeds the session timeout', () => {
+      const env: Environment = {
+        ...minimalSecurityConfig,
+        JWS_MAX_RETRIES: '5',
+        JWS_RETRY_BASE_MS: '2000', // burst ceiling: 62000ms, same shape as the PII case above.
+      };
+
+      expect(() => loadConfiguration(env)).toThrow(/JWS_\* and PPA_\* retry settings can block eachMessage for up to 77000ms/);
+    });
+
+    it('resolves once KAFKA_SESSION_TIMEOUT_MS is raised to cover the same burst that was just rejected', () => {
+      const env: Environment = {
+        ...minimalSecurityConfig,
+        PII_MAX_RETRIES: '5',
+        PII_RETRY_BASE_MS: '2000',
+        KAFKA_SESSION_TIMEOUT_MS: '90000',
+      };
+
+      const config = loadConfiguration(env);
+      expect(config.kafka.sessionTimeoutMs).toBe(90_000);
+      expect(config.pii.maxRetries).toBe(5);
+    });
+
+    it('the shipped defaults fit comfortably inside the default session timeout', () => {
+      expect(() => loadConfiguration(minimalSecurityConfig)).not.toThrow();
     });
   });
 });

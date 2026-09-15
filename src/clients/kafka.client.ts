@@ -62,6 +62,11 @@ export class KafkaClient implements KafkaConnection {
     });
     this.consumer = this.kafka.consumer({
       groupId: config.groupId,
+      // qa-review-findings.md F-07: explicit rather than left at kafkajs's
+      // own default - `config.service.ts`'s `loadConfiguration` validates
+      // the retry/timeout settings that can block `eachMessage` against
+      // this exact value, so the two must not silently diverge.
+      sessionTimeout: config.sessionTimeoutMs,
     } satisfies ConsumerConfig);
     this.admin = this.kafka.admin();
   }

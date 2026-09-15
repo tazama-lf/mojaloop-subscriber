@@ -45,6 +45,7 @@ jest.mock('kafkajs', () => ({
 jest.mock('kafka-lz4-lite', () => ({ codec: jest.fn() }));
 
 const LAG_POLL_INTERVAL_MS = 10_000;
+const SESSION_TIMEOUT_MS = 30_000;
 
 const config: KafkaConfig = {
   enabled: true,
@@ -54,6 +55,7 @@ const config: KafkaConfig = {
   fromBeginning: false,
   auditTopic: 'topic-event-audit',
   lagPollIntervalMs: LAG_POLL_INTERVAL_MS,
+  sessionTimeoutMs: SESSION_TIMEOUT_MS,
 };
 
 const logger: Logger = { log: jest.fn(), warn: jest.fn(), debug: jest.fn(), error: jest.fn() };
@@ -88,7 +90,7 @@ describe('KafkaClient', () => {
     new KafkaClient(config, logger, buildMetrics());
 
     expect(mockKafkaFactory).toHaveBeenCalledWith({ clientId: 'cch-mla', brokers: ['broker-1:9092', 'broker-2:9092'] });
-    expect(mockConsumerFactory).toHaveBeenCalledWith({ groupId: 'cch-mla-dedicated' });
+    expect(mockConsumerFactory).toHaveBeenCalledWith({ groupId: 'cch-mla-dedicated', sessionTimeout: SESSION_TIMEOUT_MS });
   });
 
   it('reports disconnected before anything has connected', () => {

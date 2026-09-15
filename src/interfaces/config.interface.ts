@@ -12,6 +12,16 @@ export interface KafkaConfig {
   auditTopic: string;
   /** How often `KafkaClient` polls the broker's admin API for the per-partition `mla_consumer_lag` gauge. */
   lagPollIntervalMs: number;
+  /**
+   * Passed to kafkajs's `consumer({ sessionTimeout })` explicitly rather than
+   * left at its own default (qa-review-findings.md F-07) - the retry/breaker
+   * settings below (`PpaConfig`/`PiiConfig`/`JwsConfig`) can block `eachMessage`
+   * for real time, and whether that risks a broker-side eviction depends on
+   * this value being known, not assumed. `loadConfiguration` refuses to start
+   * if the worst-case blocking time it computes from those settings would
+   * exceed this.
+   */
+  sessionTimeoutMs: number;
 }
 
 /**
