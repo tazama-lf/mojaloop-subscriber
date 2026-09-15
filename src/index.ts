@@ -64,7 +64,12 @@ const build = (): Service => {
   const metrics = new PromClientMetrics(config.functionName);
   const alert = new WebhookAlertClient(config.alert, metrics, logger);
   const kafka = config.kafka.enabled ? new KafkaClient(config.kafka, logger, metrics) : undefined;
-  const keyStore = new FilePublicKeyStoreClient(config.jws.publicKeyDir, logger, config.jws.watchRetryIntervalMs);
+  const keyStore = new FilePublicKeyStoreClient(
+    config.jws.publicKeyDir,
+    logger,
+    config.jws.watchRetryIntervalMs,
+    config.jws.reloadDebounceMs,
+  );
   // qa-review-findings.md F-01: one breaker, built once here and injected -
   // same composition-root discipline as `piiBreaker` below. Process-wide,
   // not per-partition, for the same reason the PII breaker is (a single

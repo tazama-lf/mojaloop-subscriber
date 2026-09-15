@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { createPublicKey } from 'node:crypto';
 import { readdirSync, readFileSync, watch, type FSWatcher } from 'node:fs';
 import path from 'node:path';
 import type { PublicKeyLookupResult, PublicKeyStore } from '../interfaces/jws.interface';
@@ -15,11 +16,22 @@ export class FilePublicKeyStoreClient implements PublicKeyStore {
   private loadError: string | undefined;
   private watcher: FSWatcher | undefined;
   private watchRetryTimer: ReturnType<typeof setInterval> | undefined;
+  /**
+   * `fs.watch` fires on every filesystem event, including the first write of
+   * a file still being written. A burst from a multi-file rotation (or one
+   * large `cp`) is coalesced into a single `reload()` that runs only after
+   * `reloadDebounceMs` has passed with no further event (qa-review-findings.md
+   * F-06) - the initial load in the constructor, and the one-off catch-up
+   * reload right after a watch attach finally succeeds, both stay immediate:
+   * neither is racing a write in progress.
+   */
+  private reloadDebounceTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(
     private readonly directory: string,
     private readonly logger: Logger,
     private readonly watchRetryIntervalMs: number,
+    private readonly reloadDebounceMs: number,
   ) {
     this.reload();
     this.attachWatch();
@@ -41,7 +53,7 @@ export class FilePublicKeyStoreClient implements PublicKeyStore {
   private attachWatch(): void {
     try {
       this.watcher = watch(this.directory, { persistent: false }, () => {
-        this.reload();
+        this.scheduleReload();
       });
       if (this.watchRetryTimer !== undefined) {
         clearInterval(this.watchRetryTimer);
@@ -56,20 +68,69 @@ export class FilePublicKeyStoreClient implements PublicKeyStore {
     }
   }
 
+  /**
+   * Debounced entry point for `fs.watch` events - see the field comment on
+   * `reloadDebounceTimer`.
+   */
+  private scheduleReload(): void {
+    if (this.reloadDebounceTimer !== undefined) {
+      clearTimeout(this.reloadDebounceTimer);
+    }
+    this.reloadDebounceTimer = setTimeout(() => {
+      this.reloadDebounceTimer = undefined;
+      this.reload();
+    }, this.reloadDebounceMs);
+  }
+
   private reload(): void {
+    const previous = this.keys;
     try {
       const files = readdirSync(this.directory).filter((f) => f.endsWith(PEM_EXTENSION));
       const next = new Map<string, string>();
       for (const file of files) {
         const dfspId = file.slice(FILENAME_START, -PEM_EXTENSION.length);
-        next.set(dfspId, readFileSync(path.join(this.directory, file), 'utf8'));
+        const pem = readFileSync(path.join(this.directory, file), 'utf8');
+        // Reject a truncated or otherwise malformed PEM *before* it can
+        // replace the map - a mid-rotation partial write must not become a
+        // key that `crypto.verify` would throw on for every future
+        // signature from this DFSP (qa-review-findings.md F-06). Thrown
+        // below to abort this whole reload the same way an unreadable
+        // directory already does: `this.keys` is left untouched and
+        // `loadError` reports the outage - transient (retried on the next
+        // filesystem event or watch-retry tick), not a permanent
+        // per-signature rejection.
+        try {
+          createPublicKey(pem);
+        } catch (err) {
+          throw new Error(`"${file}" is not a valid PEM public key: ${err instanceof Error ? err.message : String(err)}`);
+        }
+        next.set(dfspId, pem);
       }
+      this.warnOnKeyRemoval(previous, next);
       this.keys = next;
       this.loadError = undefined;
       this.logger.debug(`Public-key store reloaded: ${String(next.size)} key(s) from ${this.directory}`, { serviceOperation: 'jws' });
     } catch (err) {
       this.loadError = err instanceof Error ? err.message : String(err);
       this.logger.error(`Public-key store failed to load from ${this.directory}`, err, { serviceOperation: 'jws' });
+    }
+  }
+
+  /**
+   * A DFSP present before this reload and absent after it is either a
+   * genuine de-registration or the tail end of a rotation that removed the
+   * old file before the new one had landed (transient - if it is the
+   * latter, the very next watch event's reload will have it again). Either
+   * way the removal itself is accepted immediately (a de-registration must
+   * be possible without a grace period), but logged at `warn` so a burst of
+   * "no registered public key for DFSP" signature failures right after can
+   * be correlated with a key removal instead of read as an attack.
+   */
+  private warnOnKeyRemoval(previous: ReadonlyMap<string, string>, next: ReadonlyMap<string, string>): void {
+    for (const dfspId of previous.keys()) {
+      if (!next.has(dfspId)) {
+        this.logger.warn(`Public key for DFSP "${dfspId}" is no longer present in ${this.directory}`, { serviceOperation: 'jws' });
+      }
     }
   }
 
@@ -95,6 +156,10 @@ export class FilePublicKeyStoreClient implements PublicKeyStore {
     if (this.watchRetryTimer !== undefined) {
       clearInterval(this.watchRetryTimer);
       this.watchRetryTimer = undefined;
+    }
+    if (this.reloadDebounceTimer !== undefined) {
+      clearTimeout(this.reloadDebounceTimer);
+      this.reloadDebounceTimer = undefined;
     }
     this.watcher?.close();
   }

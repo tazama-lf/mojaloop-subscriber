@@ -30,6 +30,8 @@ const DEFAULT_JWS_CIRCUIT_BREAKER_THRESHOLD = 5;
 const DEFAULT_JWS_REPROBE_INTERVAL_MS = 10_000;
 /** Same cadence as `DEFAULT_JWS_REPROBE_INTERVAL_MS` - no reason for these two independent retries to run at different speeds by default. */
 const DEFAULT_JWS_WATCH_RETRY_INTERVAL_MS = 10_000;
+/** Long enough to coalesce a realistic multi-file key rotation's filesystem events into one reload; short enough that a genuinely new key is still picked up promptly (qa-review-findings.md F-06). */
+const DEFAULT_JWS_RELOAD_DEBOUNCE_MS = 250;
 /** Frequent enough for a useful lag signal, infrequent enough not to hammer the broker's admin API. */
 const DEFAULT_KAFKA_LAG_POLL_INTERVAL_MS = 10_000;
 /** Short, since a slow/unreachable alert destination must never hold up the pipeline it's reporting on - delivery itself is fire-and-forget regardless. */
@@ -163,6 +165,7 @@ const loadJws = (env: Environment): Configuration['jws'] => ({
   circuitBreakerThreshold: readNumber(env, 'JWS_CIRCUIT_BREAKER_THRESHOLD', DEFAULT_JWS_CIRCUIT_BREAKER_THRESHOLD),
   reprobeIntervalMs: readNumber(env, 'JWS_REPROBE_INTERVAL_MS', DEFAULT_JWS_REPROBE_INTERVAL_MS),
   watchRetryIntervalMs: readNumber(env, 'JWS_WATCH_RETRY_INTERVAL_MS', DEFAULT_JWS_WATCH_RETRY_INTERVAL_MS),
+  reloadDebounceMs: readNumber(env, 'JWS_RELOAD_DEBOUNCE_MS', DEFAULT_JWS_RELOAD_DEBOUNCE_MS),
 });
 
 /** No default (qa-review-findings.md F-03) - a missing value must not silently fall back to this repo's own local-harness secret. */

@@ -57,6 +57,8 @@ const JWS_PUBLIC_KEY_DIR = join(__dirname, '..', 'dfsp-keys', 'store');
 const PII_SECRET_PATH = join(__dirname, '..', 'pii-secret', 'generated', 'local.secret');
 /** This script's own key directory always exists before it runs (`npm run keys:generate` is a documented prerequisite), so the watch-retry interval (qa-review-findings.md F-01) never actually fires here - the value only has to be a valid positive number. */
 const JWS_WATCH_RETRY_INTERVAL_MS = 10_000;
+/** This script does not rotate keys mid-run, so the debounce (qa-review-findings.md F-06) never actually fires here either - the value only has to be a valid positive number. */
+const JWS_RELOAD_DEBOUNCE_MS = 250;
 
 interface CaptureRecord {
   value: { payload: AuditRecordBody };
@@ -110,7 +112,7 @@ const postOverMtls = async (envelope: EventEnvelope): Promise<{ status: number; 
 
 const buildEnvelopeFor = (record: AuditRecordBody, dfspId: string): EventEnvelope => {
   const logger = new LoggerService('verify-tokenization', 'silent', false);
-  const keyStore = new FilePublicKeyStoreClient(JWS_PUBLIC_KEY_DIR, logger, JWS_WATCH_RETRY_INTERVAL_MS);
+  const keyStore = new FilePublicKeyStoreClient(JWS_PUBLIC_KEY_DIR, logger, JWS_WATCH_RETRY_INTERVAL_MS, JWS_RELOAD_DEBOUNCE_MS);
   const secretStore = new FilePiiSecretClient(PII_SECRET_PATH, logger);
 
   const signed = resignPayload({

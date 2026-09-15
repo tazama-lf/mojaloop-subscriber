@@ -77,6 +77,15 @@ export interface JwsConfig {
    * F-01 follow-on, found during that finding's live verification).
    */
   watchRetryIntervalMs: number;
+  /**
+   * How long `FilePublicKeyStoreClient` waits after the *last* directory
+   * watch event before reloading, coalescing a burst of filesystem events
+   * (a multi-file key rotation, or even a single large `cp`) into one
+   * reload that runs after the writes have settled (qa-review-findings.md
+   * F-06). Without this, `reload()` can run mid-write and read a truncated
+   * PEM.
+   */
+  reloadDebounceMs: number;
 }
 
 /**
