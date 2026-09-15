@@ -1,10 +1,12 @@
+# Deployment + Service for the CCH cluster. Image is pinned to a specific built
+# commit sha, not `latest`, so what's running is always traceable to an exact build.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: cch-mla
   namespace: mla
 spec:
-  replicas: 1
+  replicas: 1 # Phase 7's own rebalance test covers >1; raise once CCH sizing is known.
   selector:
     matchLabels:
       app: cch-mla
@@ -13,9 +15,11 @@ spec:
       labels:
         app: cch-mla
     spec:
+      imagePullSecrets:
+        - name: cch-mla-registry
       containers:
         - name: cch-mla
-          image: "cch-mla:dryrun"
+          image: "10.0.70.91:5005/open-frms/cch-frms/cch-mla:a0437cd"
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 3001
@@ -48,6 +52,8 @@ spec:
             initialDelaySeconds: 5
             periodSeconds: 15
           readinessProbe:
+            # Reflects Kafka connectivity and PII secret load only - never PPA.
+            # A downstream PPA outage must not pull a healthy replica out of rotation.
             httpGet: { path: /health/ready, port: 3001 }
             initialDelaySeconds: 5
             periodSeconds: 10
@@ -58,7 +64,7 @@ spec:
         - name: ppa-mtls
           secret: { secretName: cch-mla-ppa-mtls }
         - name: jws-keys
-          secret: { secretName: cch-mla-jws-keys }
+          secret: { secretName: cch-mla-jws-keys } # or an MCM-backed config - see §8 item 2
         - name: pii-secret
           secret: { secretName: cch-mla-pii-secret }
 ---

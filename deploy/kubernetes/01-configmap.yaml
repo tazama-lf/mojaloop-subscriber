@@ -1,0 +1,56 @@
+# Deployment ConfigMap for the CCH cluster - see README.md for the status of every
+# variable. Every remaining <ANGLE-BRACKET> placeholder is still open; do not fill one
+# in with a guessed value.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cch-mla-config
+  namespace: mla
+data:
+  FUNCTION_NAME: "cch-mla"
+  NODE_ENV: "production"
+  PORT: "3001"
+  HOST: "0.0.0.0"
+
+  KAFKA_ENABLED: "true"
+  # To be set by CCH to the real broker address reachable from this cluster.
+  KAFKA_BROKERS: "<CCH-TO-FILL-IN-OWN-BROKER-ADDRESS>"
+  KAFKA_CLIENT_ID: "cch-mla"
+  # Dedicated consumer group for MLA, confirmed not to conflict with any
+  # existing consumer group.
+  KAFKA_GROUP_ID: "paysys_cch_mla"
+  KAFKA_FROM_BEGINNING: "false"
+  # Confirm this matches the deployment target's own topic configuration.
+  KAFKA_AUDIT_TOPIC: "topic-event-audit"
+  # Matches the documented 12-partition topic.
+  KAFKA_PARTITIONS_CONSUMED_CONCURRENTLY: "12"
+
+  # To be set once the network path to PPA is established. Must be the single
+  # stable PPA service address, never an individual replica.
+  PPA_BASE_URL: "<PPA-ADDRESS-OVER-P2P-VPN>"
+  PPA_TIMEOUT_MS: "2000"
+  PPA_MAX_RETRIES: "3"
+  PPA_RETRY_BASE_MS: "1000"
+  PPA_CIRCUIT_BREAKER_THRESHOLD: "5"
+  PPA_REPROBE_INTERVAL_MS: "10000"
+
+  JWS_MAX_RETRIES: "3"
+  JWS_RETRY_BASE_MS: "1000"
+  JWS_CIRCUIT_BREAKER_THRESHOLD: "5"
+  JWS_REPROBE_INTERVAL_MS: "10000"
+  JWS_WATCH_RETRY_INTERVAL_MS: "10000"
+  JWS_RELOAD_DEBOUNCE_MS: "250"
+
+  PII_MAX_RETRIES: "3"
+  PII_RETRY_BASE_MS: "1000"
+  PII_CIRCUIT_BREAKER_THRESHOLD: "5"
+  PII_REPROBE_INTERVAL_MS: "10000"
+
+  # ALERT_WEBHOOK_URL intentionally omitted - the alerting destination is not yet
+  # decided. The metrics-based sink (mla_alerts_total, /metrics) is active
+  # regardless and needs no destination decided to be useful.
+  ALERT_WEBHOOK_TIMEOUT_MS: "3000"
+
+  LOG_LEVEL: "info"
+  # Structured JSON output, for consumption by a cluster-side log aggregator.
+  LOG_PRETTY: "false"
