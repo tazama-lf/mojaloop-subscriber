@@ -10,6 +10,7 @@ import {
   logTripIfJust,
   type LogDeps,
 } from './ingestion-outcome-logging.service';
+import type { ParkKind, ParkRegistry } from './park-registry.service';
 import type { PpaCircuitBreaker } from './ppa-circuit-breaker.service';
 import { computeBackoffMs } from './retry-backoff.service';
 import type { Alert } from '../interfaces/alert.interface';
@@ -38,6 +39,8 @@ export interface IngestionHandlerDeps {
   readonly ppaClient: PpaClient;
   readonly ppaRetry: Pick<Configuration['ppa'], 'maxRetries' | 'retryBaseMs' | 'reprobeIntervalMs'>;
   readonly ppaBreaker: PpaCircuitBreaker;
+  /** qa-review-findings.md F-10: process-local bookkeeping of which partitions are parked, so `park-watchdog.service.ts` can tell a live reprobe loop apart from a dead one. One instance, built once at the composition root, shared across every message the process handles - the same discipline as `jwsBreaker`/`piiBreaker`/`ppaBreaker` above. */
+  readonly parkRegistry: ParkRegistry;
 }
 
 /** A `PpaClient.deliver` call wrapped to also record the delivery-outcome metric - built once per message and threaded everywhere a delivery happens, so the metric is recorded exactly once per real HTTP round trip. */
@@ -113,6 +116,7 @@ export const createIngestionHandler =
       ppaClient,
       ppaRetry,
       ppaBreaker,
+      parkRegistry,
     } = deps;
     // Hoisted above the `try` so the `catch` below can still attach it to
     // the one log line an unhandled exception produces.
@@ -133,6 +137,7 @@ export const createIngestionHandler =
 
       const jwsDomain: TransientDependencyDomain = {
         reason: 'key-source-unavailable',
+        kind: 'jws',
         label: 'DFSP public-key store',
         serviceOperation: 'ingestion.jws',
         breaker: jwsBreaker,
@@ -143,6 +148,7 @@ export const createIngestionHandler =
       };
       const piiDomain: TransientDependencyDomain = {
         reason: 'pii-secret-unavailable',
+        kind: 'pii',
         label: 'PII secret store',
         serviceOperation: 'ingestion.pii',
         breaker: piiBreaker,
@@ -204,6 +210,7 @@ export const createIngestionHandler =
         probeReady,
         ppaRetry,
         ppaBreaker,
+        parkRegistry,
       });
     } catch (err) {
       // onMessage must never let an exception escape. An advance failure
@@ -241,10 +248,11 @@ const resolveOutcome = async (
     probeReady: () => Promise<boolean>;
     ppaRetry: Pick<Configuration['ppa'], 'maxRetries' | 'retryBaseMs' | 'reprobeIntervalMs'>;
     ppaBreaker: PpaCircuitBreaker;
+    parkRegistry: ParkRegistry;
   },
 ): Promise<boolean> => {
   const { message, at, correlationId, receivedAt } = context;
-  const { kafka, logger, metrics, alert, deliver, probeReady, ppaRetry, ppaBreaker } = deps;
+  const { kafka, logger, metrics, alert, deliver, probeReady, ppaRetry, ppaBreaker, parkRegistry } = deps;
 
   if (outcome.outcome === 'forwarded') {
     // Commit only on PPA HTTP 200: `success` falls through to the normal
@@ -280,6 +288,7 @@ const resolveOutcome = async (
         probeReady,
         reprobeIntervalMs: ppaRetry.reprobeIntervalMs,
         breaker: ppaBreaker,
+        parkRegistry,
       });
       return false;
     }
@@ -305,6 +314,8 @@ type SkippedOutcome = Extract<EnvelopePipelineOutcome, { outcome: 'skipped' }>;
  */
 interface TransientDependencyDomain {
   readonly reason: 'key-source-unavailable' | 'pii-secret-unavailable';
+  /** `park-registry.service.ts`'s own label for this domain - qa-review-findings.md F-10. */
+  readonly kind: Extract<ParkKind, 'jws' | 'pii'>;
   /** For log lines and alert messages - "DFSP public-key store" / "PII secret store". */
   readonly label: string;
   readonly serviceOperation: 'ingestion.jws' | 'ingestion.pii';
@@ -377,6 +388,7 @@ interface TransientResolutionContext {
   readonly probeReady: () => Promise<boolean>;
   readonly ppaRetry: Pick<Configuration['ppa'], 'maxRetries' | 'retryBaseMs' | 'reprobeIntervalMs'>;
   readonly ppaBreaker: PpaCircuitBreaker;
+  readonly parkRegistry: ParkRegistry;
 }
 
 /**
@@ -430,6 +442,7 @@ const resolveTransient = async (
         probeReady: ctx.probeReady,
         ppaRetry: ctx.ppaRetry,
         ppaBreaker: ctx.ppaBreaker,
+        parkRegistry: ctx.parkRegistry,
       });
       return { settled: false };
     }
@@ -448,6 +461,7 @@ const resolveTransient = async (
       probeReady: ctx.probeReady,
       ppaRetry: ctx.ppaRetry,
       ppaBreaker: ctx.ppaBreaker,
+      parkRegistry: ctx.parkRegistry,
     },
   );
   return { settled };
@@ -523,6 +537,7 @@ interface TransientParkParams {
   readonly probeReady: () => Promise<boolean>;
   readonly ppaRetry: Pick<Configuration['ppa'], 'maxRetries' | 'retryBaseMs' | 'reprobeIntervalMs'>;
   readonly ppaBreaker: PpaCircuitBreaker;
+  readonly parkRegistry: ParkRegistry;
 }
 
 /**
@@ -547,12 +562,22 @@ interface TransientParkParams {
  * `resolveOutcome` directly** - it still owes PPA a delivery, and it may
  * still be unavailable for the *other* domain (`resolveTransient`'s own
  * comment has the full account of why). This domain's own breaker is reset
- * and the partition resumed *before* handing off - closing out this park is
- * distinct from whatever `resolveTransient` does next, which may itself
- * re-park the partition under the other domain's breaker or under
- * `ppaBreaker` if PPA delivery is also still failing; the brief
- * resume-then-repause in that case is a harmless artifact of two
- * independently-owned breakers each closing out their own domain, not a bug.
+ * regardless; the partition is resumed only if `resolveTransient` actually
+ * settled the record here - a still-transient result (re-parked under the
+ * other domain's breaker, or under `ppaBreaker` if PPA delivery is also
+ * still failing) hands pause/resume ownership elsewhere instead, and this
+ * loop's own park is deregistered (qa-review-findings.md F-10) without ever
+ * calling `kafka.resume` itself.
+ *
+ * **Re-arms its own next tick from a `finally` block, not as the last line
+ * of the try** (qa-review-findings.md F-10) - a `logger.error` that itself
+ * throws inside the `catch`, or any other exception on a path that used to
+ * fall through to the trailing `setTimeout`, no longer skips re-scheduling.
+ * `parkRegistry` (`park-registry.service.ts`) is told about every tick this
+ * loop actually starts, independently of the `finally`-based re-arm, so
+ * `park-watchdog.service.ts` can tell a live loop from a dead one even in a
+ * failure mode nobody has thought of yet - belt and braces, not a
+ * substitute for the `finally` fix.
  *
  * **Owns its own uncaught-exception discipline**, independently of
  * `createIngestionHandler`'s try/catch - this runs later, driven by
@@ -576,13 +601,15 @@ const parkAndReprobeTransient = (params: TransientParkParams): void => {
     probeReady,
     ppaRetry,
     ppaBreaker,
+    parkRegistry,
   } = params;
+  const { partition } = message;
   const context: LogContext = { correlationId, eventType, serviceOperation: domain.serviceOperation };
   const logDeps: LogDeps = { logger, metrics, alert };
 
   const burstTransition = domain.breaker.recordFailure();
   domain.setBreakerState(burstTransition.tripped);
-  const parkedMessage = `${domain.label} still unavailable after retrying at ${at} - parking event, pausing partition ${String(message.partition)} until it recovers`;
+  const parkedMessage = `${domain.label} still unavailable after retrying at ${at} - parking event, pausing partition ${String(partition)} until it recovers`;
   logger.error(parkedMessage, undefined, context);
   alert.raiseRetryExhaustionAlert(parkedMessage, context);
   logTripIfJust(
@@ -591,9 +618,11 @@ const parkAndReprobeTransient = (params: TransientParkParams): void => {
     logDeps,
     context,
   );
-  kafka.pause(message.partition);
+  kafka.pause(partition);
 
   const reprobe = async (): Promise<void> => {
+    let done = false;
+    parkRegistry.tickStart(partition);
     try {
       const outcome = attempt();
 
@@ -609,7 +638,9 @@ const parkAndReprobeTransient = (params: TransientParkParams): void => {
         // the *other* domain (`resolveTransient`'s own comment). Only resume
         // the partition this function itself paused if that call actually
         // settled the record here - a still-transient result hands
-        // pause/resume ownership elsewhere instead.
+        // pause/resume ownership elsewhere instead (a hand-off already
+        // re-registered this partition under its own new `kind`, so this
+        // loop must not deregister it out from under the new owner).
         const { settled } = await resolveTransient(outcome, domains, {
           attempt,
           message,
@@ -624,10 +655,14 @@ const parkAndReprobeTransient = (params: TransientParkParams): void => {
           probeReady,
           ppaRetry,
           ppaBreaker,
+          parkRegistry,
         });
         if (settled) {
-          kafka.resume(message.partition);
+          kafka.resume(partition);
+          parkRegistry.deregister(partition);
+          metrics.clearParkAgeSeconds(partition);
         }
+        done = true;
         return;
       }
 
@@ -640,12 +675,31 @@ const parkAndReprobeTransient = (params: TransientParkParams): void => {
         context,
       );
     } catch (err) {
-      logger.error(`Unhandled failure reprobing a parked event at ${at}`, err, context);
+      // The logger is the thing most likely to fail here, and it must not
+      // be allowed to take the re-arm below down with it (qa-review-findings.md F-10).
+      try {
+        logger.error(`Unhandled failure reprobing a parked event at ${at}`, err, context);
+      } catch {
+        /* nothing left to log with */
+      }
+    } finally {
+      parkRegistry.tickEnd(partition);
+      if (!done) {
+        setTimeout(() => {
+          reprobe();
+        }, domain.retry.reprobeIntervalMs);
+      }
     }
-    setTimeout(() => {
-      reprobe();
-    }, domain.retry.reprobeIntervalMs);
   };
+
+  parkRegistry.register(partition, {
+    kind: domain.kind,
+    correlationId,
+    reprobeIntervalMs: domain.retry.reprobeIntervalMs,
+    retrigger: () => {
+      reprobe();
+    },
+  });
 
   setTimeout(() => {
     reprobe();
@@ -668,6 +722,7 @@ interface PpaParkParams {
   readonly probeReady: () => Promise<boolean>;
   readonly reprobeIntervalMs: number;
   readonly breaker: PpaCircuitBreaker;
+  readonly parkRegistry: ParkRegistry;
 }
 
 /**
@@ -698,10 +753,29 @@ interface PpaParkParams {
  *   is equally evidence PPA is still down) but a *successful* probe is not
  *   itself a breaker success - only the delivery that follows is, so
  *   `justRecovered` still fires only on a genuine recovery.
+ * - **Re-arms its own next tick from a `finally` block** (qa-review-findings.md
+ *   F-10), the same fix and the same reasoning as `parkAndReprobeTransient`'s
+ *   own - except where `resolvePartition`'s commit-retry already scheduled
+ *   the next tick itself, in which case this loop's `finally` must not
+ *   schedule a second one; a `done` flag distinguishes the two.
  */
 const parkAndReprobePpa = (params: PpaParkParams): void => {
-  const { envelope, delivery, message, at, receivedAt, kafka, logger, metrics, alert, deliver, probeReady, reprobeIntervalMs, breaker } =
-    params;
+  const {
+    envelope,
+    delivery,
+    message,
+    at,
+    receivedAt,
+    kafka,
+    logger,
+    metrics,
+    alert,
+    deliver,
+    probeReady,
+    reprobeIntervalMs,
+    breaker,
+    parkRegistry,
+  } = params;
   const { partition } = message;
   // The envelope already carries both fields - nothing to thread through
   // separately the way `parkAndReprobeTransient` needs to.
@@ -755,6 +829,8 @@ const parkAndReprobePpa = (params: PpaParkParams): void => {
       logPpaPermanentRejection(result, envelope, at, { logger, metrics, alert });
     }
     kafka.resume(partition);
+    parkRegistry.deregister(partition);
+    metrics.clearParkAgeSeconds(partition);
   };
 
   /** One consecutive-failure record, shared by a failed probe and a still-transient delivery - both mean the same thing to the breaker. */
@@ -771,6 +847,8 @@ const parkAndReprobePpa = (params: PpaParkParams): void => {
   };
 
   const reprobe = async (): Promise<void> => {
+    let done = false;
+    parkRegistry.tickStart(partition);
     try {
       // Stage two once tripped: stop attempting the paused event directly -
       // ask health first, and only spend a real envelope POST on a tick
@@ -783,19 +861,42 @@ const parkAndReprobePpa = (params: PpaParkParams): void => {
         const result = await deliver(envelope);
 
         if (!isPpaTransient(result)) {
+          // `resolvePartition` schedules its own commit-retry tick on an
+          // `advance` failure (its own comment above) - either way, this
+          // loop's own re-arm below must not also schedule one.
           await resolvePartition(result);
+          done = true;
           return;
         }
 
         recordPpaFailure();
       }
     } catch (err) {
-      logger.error(`Unhandled failure reprobing a parked event at ${at}`, err, context);
+      // The logger is the thing most likely to fail here, and it must not
+      // be allowed to take the re-arm below down with it (qa-review-findings.md F-10).
+      try {
+        logger.error(`Unhandled failure reprobing a parked event at ${at}`, err, context);
+      } catch {
+        /* nothing left to log with */
+      }
+    } finally {
+      parkRegistry.tickEnd(partition);
+      if (!done) {
+        setTimeout(() => {
+          reprobe();
+        }, reprobeIntervalMs);
+      }
     }
-    setTimeout(() => {
-      reprobe();
-    }, reprobeIntervalMs);
   };
+
+  parkRegistry.register(partition, {
+    kind: 'ppa',
+    correlationId: envelope.correlationId,
+    reprobeIntervalMs,
+    retrigger: () => {
+      reprobe();
+    },
+  });
 
   setTimeout(() => {
     reprobe();

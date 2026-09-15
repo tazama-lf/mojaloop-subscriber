@@ -43,6 +43,10 @@ export class WebhookAlertClient implements Alert {
     this.raise('keystore-unavailable', 'informational', message, context);
   }
 
+  raiseParkStalledAlert(message: string, context: LogContext): void {
+    this.raise('park-stalled', 'failure', message, context);
+  }
+
   private raise(type: string, severity: AlertSeverity, message: string, context: LogContext): void {
     this.metrics.incrementAlert(type, severity);
     this.deliverToWebhook(type, severity, message, context);

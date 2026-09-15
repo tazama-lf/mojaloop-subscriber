@@ -28,6 +28,8 @@ const buildMetrics = (snapshot = ''): jest.Mocked<Metrics> => ({
   setJwsBreakerState: jest.fn(),
   setPpaBreakerState: jest.fn(),
   setPartitionPaused: jest.fn(),
+  setParkAgeSeconds: jest.fn(),
+  clearParkAgeSeconds: jest.fn(),
   setConsumerLag: jest.fn(),
   observeAckLatencyMs: jest.fn(),
   incrementAlert: jest.fn(),

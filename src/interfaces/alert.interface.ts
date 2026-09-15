@@ -28,4 +28,6 @@ export interface Alert {
   raiseTokenizationFailureAlert: (message: string, context: LogContext) => void;
   /** One DFSP public-key store lookup attempt failing (qa-review-findings.md F-01) - an infrastructure fault, not a security event; mirrors `raiseTokenizationFailureAlert`'s own per-attempt cadence. */
   raiseKeyStoreUnavailableAlert: (message: string, context: LogContext) => void;
+  /** A parked partition's reprobe loop has not ticked in several reprobe intervals - it may have died silently (qa-review-findings.md F-10). */
+  raiseParkStalledAlert: (message: string, context: LogContext) => void;
 }

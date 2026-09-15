@@ -21,6 +21,7 @@ export class PromClientMetrics implements Metrics {
   private readonly jwsBreakerState: Gauge;
   private readonly ppaBreakerState: Gauge<'partition'>;
   private readonly partitionPaused: Gauge<'partition'>;
+  private readonly parkAgeSeconds: Gauge<'partition'>;
   private readonly consumerLag: Gauge<'partition'>;
   private readonly ackLatencyMs: Histogram;
   private readonly alerts: Counter<'type' | 'severity'>;
@@ -88,6 +89,12 @@ export class PromClientMetrics implements Metrics {
       labelNames: ['partition'],
       registers: [this.registry],
     });
+    this.parkAgeSeconds = new Gauge({
+      name: `${METRIC_PREFIX}park_age_seconds`,
+      help: 'How long a partition has been parked (offset withheld, pending JWS/PII/PPA recovery), in seconds - removed once it resumes (qa-review-findings.md F-10).',
+      labelNames: ['partition'],
+      registers: [this.registry],
+    });
     this.consumerLag = new Gauge({
       name: `${METRIC_PREFIX}consumer_lag`,
       help: 'Consumer lag per partition: the broker high-water mark minus the last offset this instance has processed.',
@@ -146,6 +153,14 @@ export class PromClientMetrics implements Metrics {
 
   setPartitionPaused(partition: number, paused: boolean): void {
     this.partitionPaused.set({ partition: String(partition) }, paused ? 1 : 0);
+  }
+
+  setParkAgeSeconds(partition: number, seconds: number): void {
+    this.parkAgeSeconds.set({ partition: String(partition) }, seconds);
+  }
+
+  clearParkAgeSeconds(partition: number): void {
+    this.parkAgeSeconds.remove({ partition: String(partition) });
   }
 
   setConsumerLag(partition: number, lag: number): void {

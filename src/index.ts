@@ -24,6 +24,8 @@ import {
 } from './services/health.service';
 import { CircuitBreaker } from './services/circuit-breaker.service';
 import { createIngestionHandler } from './services/ingestion-consumer.service';
+import { ParkRegistry } from './services/park-registry.service';
+import { startParkWatchdog, STALLED_AFTER_INTERVALS } from './services/park-watchdog.service';
 import { PpaCircuitBreaker } from './services/ppa-circuit-breaker.service';
 
 /**
@@ -55,6 +57,10 @@ interface Service {
   piiBreaker: CircuitBreaker;
   ppaClient: PpaClient;
   ppaBreaker: PpaCircuitBreaker;
+  /** qa-review-findings.md F-10: process-local record of which partitions are parked, shared by every reprobe loop and by `parkWatchdog` below. */
+  parkRegistry: ParkRegistry;
+  /** Set once `start()` runs it - stopped from `shutdown()` so it does not itself become one more timer left running after `SIGTERM`. */
+  parkWatchdog?: { stop: () => void };
 }
 
 const build = (): Service => {
@@ -79,6 +85,7 @@ const build = (): Service => {
   const piiBreaker = new CircuitBreaker(config.pii.circuitBreakerThreshold);
   const ppaClient = new HttpsPpaClient(config.ppa, logger);
   const ppaBreaker = new PpaCircuitBreaker(config.ppa.circuitBreakerThreshold);
+  const parkRegistry = new ParkRegistry();
 
   const health = createHealthProvider(
     config.functionName,
@@ -100,6 +107,7 @@ const build = (): Service => {
     piiBreaker,
     ppaClient,
     ppaBreaker,
+    parkRegistry,
   };
 };
 
@@ -132,6 +140,7 @@ const connectKafka = async (service: Service): Promise<void> => {
         ppaClient: service.ppaClient,
         ppaRetry: service.config.ppa,
         ppaBreaker: service.ppaBreaker,
+        parkRegistry: service.parkRegistry,
       }),
     );
   } catch (err) {
@@ -139,15 +148,38 @@ const connectKafka = async (service: Service): Promise<void> => {
   }
 };
 
+/**
+ * qa-review-findings.md F-10: runs independently of any one partition's
+ * reprobe loop, watching `service.parkRegistry` for a tick that has gone
+ * quiet. Interval is derived from the three reprobe intervals already
+ * configured, not a setting of its own - `STALLED_AFTER_INTERVALS` is the
+ * same figure `park-watchdog.service.ts` uses per-park, so the watchdog's own
+ * polling cadence and its staleness threshold agree.
+ */
+const startParkWatchdogFor = (service: Service): void => {
+  const reprobeIntervalsMs = [
+    service.config.jws.reprobeIntervalMs,
+    service.config.pii.reprobeIntervalMs,
+    service.config.ppa.reprobeIntervalMs,
+  ];
+  const intervalMs = Math.max(...reprobeIntervalsMs) * STALLED_AFTER_INTERVALS;
+  service.parkWatchdog = startParkWatchdog(
+    { registry: service.parkRegistry, alert: service.alert, metrics: service.metrics, logger: service.logger },
+    intervalMs,
+  );
+};
+
 const start = async (service: Service): Promise<void> => {
   await service.server.listen({ port: service.config.port, host: service.config.host });
   service.logger.log(`Listening on ${service.config.host}:${String(service.config.port)}`, { serviceOperation: 'start' });
+  startParkWatchdogFor(service);
   await connectKafka(service);
 };
 
 const shutdown = async (service: Service, signal: string): Promise<void> => {
   service.logger.log(`Received ${signal}, shutting down`, { serviceOperation: 'shutdown' });
   try {
+    service.parkWatchdog?.stop();
     await service.kafka?.disconnect();
     service.keyStore.close();
     await service.server.close();

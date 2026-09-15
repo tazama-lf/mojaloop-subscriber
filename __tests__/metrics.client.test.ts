@@ -136,6 +136,18 @@ describe('PromClientMetrics', () => {
     expect(snapshot).toMatch(/mla_partition_paused\{[^}]*partition="2"[^}]*\}\s+0/);
   });
 
+  it('sets mla_park_age_seconds per partition, and removes the series on clear (qa-review-findings.md F-10)', async () => {
+    const metrics = new PromClientMetrics(FUNCTION_NAME);
+
+    metrics.setParkAgeSeconds(2, 12.5);
+    let snapshot = await metrics.render();
+    expect(snapshot).toMatch(/mla_park_age_seconds\{[^}]*partition="2"[^}]*\}\s+12\.5/);
+
+    metrics.clearParkAgeSeconds(2);
+    snapshot = await metrics.render();
+    expect(snapshot).not.toMatch(/mla_park_age_seconds\{[^}]*partition="2"[^}]*\}/);
+  });
+
   it('sets mla_consumer_lag per partition', async () => {
     const metrics = new PromClientMetrics(FUNCTION_NAME);
 

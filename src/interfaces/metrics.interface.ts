@@ -27,6 +27,10 @@ export interface Metrics {
   setPpaBreakerState: (partition: number, open: boolean) => void;
   /** Current pause state of one partition. */
   setPartitionPaused: (partition: number, paused: boolean) => void;
+  /** How long a partition has been parked, in seconds - a growing number while parked (qa-review-findings.md F-10), not a flat 1 the way `setPartitionPaused` alone reads. */
+  setParkAgeSeconds: (partition: number, seconds: number) => void;
+  /** Removes the park-age series once a partition resumes - a park that no longer exists should not linger in `/metrics`. */
+  clearParkAgeSeconds: (partition: number) => void;
   /** Broker high-water-mark minus this consumer's own last-processed offset, per partition - real lag, not a proxy. */
   setConsumerLag: (partition: number, lag: number) => void;
   /** Milliseconds from Kafka consume to PPA HTTP 200 - observed only on a `success` delivery outcome. */
