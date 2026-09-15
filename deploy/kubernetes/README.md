@@ -39,9 +39,9 @@ CCH cluster.
    ```bash
    kubectl create secret docker-registry cch-mla-registry \
      --namespace mla \
-     --docker-server=10.0.70.91:5005 \
-     --docker-username=<DEPLOY-TOKEN-USERNAME> \
-     --docker-password=<DEPLOY-TOKEN-VALUE>
+     --docker-server=ghcr.io \
+     --docker-username=<YOUR-GITHUB-USERNAME> \
+     --docker-password=<YOUR-GITHUB-PAT-WITH-read:packages>
    ```
 4. Apply the configuration:
    ```bash
@@ -64,11 +64,11 @@ These two secrets are pending separately (see the table above) and are not creat
 
 ## Registry Access
 
-Image registry: `10.0.70.91:5005/open-frms/cch-frms/cch-mla`
+Image registry: **GitHub Container Registry** — `ghcr.io/psl-izyane-cch-frms/cch-mla`.
 
-A read-only deploy token (`comesa-mla-deploy`) has been created for pulling this image and has been
-verified to work. The token credentials are provided separately from this repository and should never
-be committed to it.
+Pull access is granted by being added as a collaborator on the `psl-izyane-cch-frms/cch-mla` repository;
+authenticate with a personal access token scoped to `read:packages` for that account, used as the
+password in the `docker login`/`kubectl create secret` commands above.
 
 The image reference in `03-mla-deployment.yaml` is pinned by digest rather than by tag, so the same
 reference can never resolve to different content later. As new builds are pushed, a new digest is
@@ -112,6 +112,9 @@ material is never committed. To complete the trust relationship in the interim:
 
 ## Outstanding Items
 
+- **Package-to-repository link** — the `cch-mla` GHCR package must be connected to the `cch-mla` repo
+  (via the package's own Settings page) for a repo collaborator's access to actually govern the pull;
+  this doesn't happen automatically from a manual `docker push`.
 - **JWS public keys** — required for signature verification; not yet provisioned.
 - **PII tokenization secret** — provisioning and rotation procedure still to be finalized.
 - **Network policy** — an egress rule restricting MLA's outbound traffic to the PPA endpoint should be
