@@ -1,6 +1,6 @@
-# Deployment ConfigMap for the CCH cluster - see README.md for the status of every
-# variable. Every remaining <ANGLE-BRACKET> placeholder is still open; do not fill one
-# in with a guessed value.
+# Static application configuration, owned and shipped by Paysys - see README.md for the
+# status of every variable. Environment-specific values (broker address, PPA address) live
+# in 02-env-configmap.yaml instead, which CCH owns and edits directly.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -13,8 +13,6 @@ data:
   HOST: "0.0.0.0"
 
   KAFKA_ENABLED: "true"
-  # To be set by CCH to the real broker address reachable from this cluster.
-  KAFKA_BROKERS: "<CCH-TO-FILL-IN-OWN-BROKER-ADDRESS>"
   KAFKA_CLIENT_ID: "cch-mla"
   # Dedicated consumer group for MLA, confirmed not to conflict with any
   # existing consumer group.
@@ -25,9 +23,6 @@ data:
   # Matches the documented 12-partition topic.
   KAFKA_PARTITIONS_CONSUMED_CONCURRENTLY: "12"
 
-  # To be set once the network path to PPA is established. Must be the single
-  # stable PPA service address, never an individual replica.
-  PPA_BASE_URL: "<PPA-ADDRESS-OVER-P2P-VPN>"
   PPA_TIMEOUT_MS: "2000"
   PPA_MAX_RETRIES: "3"
   PPA_RETRY_BASE_MS: "1000"
@@ -40,6 +35,9 @@ data:
   JWS_REPROBE_INTERVAL_MS: "10000"
   JWS_WATCH_RETRY_INTERVAL_MS: "10000"
   JWS_RELOAD_DEBOUNCE_MS: "250"
+  # Testing-only bypass - must stay "false" outside an explicitly agreed
+  # testing window. See README.md.
+  JWS_VALIDATION_DISABLED: "false"
 
   PII_MAX_RETRIES: "3"
   PII_RETRY_BASE_MS: "1000"

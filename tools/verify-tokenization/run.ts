@@ -124,6 +124,7 @@ const buildEnvelopeFor = (record: AuditRecordBody, dfspId: string): EventEnvelop
     secretStore,
     correlationId: `verify-tokenization-${Date.now()}`,
     timestamp: new Date().toISOString(),
+    jwsValidationDisabled: false,
   });
 
   if (result.outcome !== 'forwarded') {

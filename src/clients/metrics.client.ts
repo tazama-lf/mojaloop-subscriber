@@ -19,6 +19,7 @@ export class PromClientMetrics implements Metrics {
   private readonly deliveryOutcomes: Counter<'outcome'>;
   private readonly piiBreakerState: Gauge;
   private readonly jwsBreakerState: Gauge;
+  private readonly jwsValidationBypassed: Gauge;
   private readonly ppaBreakerState: Gauge<'partition'>;
   private readonly partitionPaused: Gauge<'partition'>;
   private readonly parkAgeSeconds: Gauge<'partition'>;
@@ -75,6 +76,11 @@ export class PromClientMetrics implements Metrics {
     this.jwsBreakerState = new Gauge({
       name: `${METRIC_PREFIX}jws_breaker_state`,
       help: 'The DFSP public-key store process-wide circuit breaker: 1 while tripped, 0 otherwise (qa-review-findings.md F-01) - same shape as mla_pii_breaker_state, a genuinely independent domain.',
+      registers: [this.registry],
+    });
+    this.jwsValidationBypassed = new Gauge({
+      name: `${METRIC_PREFIX}jws_validation_bypassed`,
+      help: 'Whether JWS signature verification is disabled by JWS_VALIDATION_DISABLED: 1 while bypassed, 0 (the required default) otherwise. Set once at boot - a scoped, reversible testing-only escape hatch, never production-safe.',
       registers: [this.registry],
     });
     this.ppaBreakerState = new Gauge({
@@ -145,6 +151,10 @@ export class PromClientMetrics implements Metrics {
 
   setJwsBreakerState(open: boolean): void {
     this.jwsBreakerState.set(open ? 1 : 0);
+  }
+
+  setJwsValidationBypassed(bypassed: boolean): void {
+    this.jwsValidationBypassed.set(bypassed ? 1 : 0);
   }
 
   setPpaBreakerState(partition: number, open: boolean): void {

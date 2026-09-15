@@ -113,6 +113,17 @@ describe('PromClientMetrics', () => {
     expect(snapshot).toMatch(/mla_jws_breaker_state\{[^}]*\}\s+0/);
   });
 
+  it('sets mla_jws_validation_bypassed as a single 0/1 gauge, defaulting to 0 until set', async () => {
+    const metrics = new PromClientMetrics(FUNCTION_NAME);
+
+    let snapshot = await metrics.render();
+    expect(snapshot).toMatch(/mla_jws_validation_bypassed\{[^}]*\}\s+0/);
+
+    metrics.setJwsValidationBypassed(true);
+    snapshot = await metrics.render();
+    expect(snapshot).toMatch(/mla_jws_validation_bypassed\{[^}]*\}\s+1/);
+  });
+
   it('sets mla_ppa_breaker_state per partition - a genuinely different shape from the PII gauge above', async () => {
     const metrics = new PromClientMetrics(FUNCTION_NAME);
 

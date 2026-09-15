@@ -1,5 +1,5 @@
-# Deployment + Service for the CCH cluster. Image is pinned to a specific built
-# commit sha, not `latest`, so what's running is always traceable to an exact build.
+# Deployment + Service for the CCH cluster. Image is pinned by immutable digest, not a mutable
+# tag, so what's running can never silently change under the same reference.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -19,13 +19,16 @@ spec:
         - name: cch-mla-registry
       containers:
         - name: cch-mla
-          image: "10.0.70.91:5005/open-frms/cch-frms/cch-mla:a0437cd"
+          # Tag :a0437cd for reference; the digest below is the actual pin.
+          image: "10.0.70.91:5005/open-frms/cch-frms/cch-mla@sha256:1e995f6de223a58257f623b96792e15eef56d06f1f73e9e71c49b6d65fbe868b"
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 3001
           envFrom:
             - configMapRef:
                 name: cch-mla-config
+            - configMapRef:
+                name: cch-mla-env
           volumeMounts:
             - name: ppa-mtls
               mountPath: /secrets/ppa-mtls
@@ -64,7 +67,7 @@ spec:
         - name: ppa-mtls
           secret: { secretName: cch-mla-ppa-mtls }
         - name: jws-keys
-          secret: { secretName: cch-mla-jws-keys } # or an MCM-backed config - see §8 item 2
+          secret: { secretName: cch-mla-jws-keys } # or an MCM-backed config instead - see README.md
         - name: pii-secret
           secret: { secretName: cch-mla-pii-secret }
 ---

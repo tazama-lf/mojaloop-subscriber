@@ -22,6 +22,7 @@ const buildMetrics = (): jest.Mocked<Metrics> => ({
   incrementDeliveryOutcome: jest.fn(),
   setPiiBreakerState: jest.fn(),
   setJwsBreakerState: jest.fn(),
+  setJwsValidationBypassed: jest.fn(),
   setPpaBreakerState: jest.fn(),
   setPartitionPaused: jest.fn(),
   setParkAgeSeconds: jest.fn(),

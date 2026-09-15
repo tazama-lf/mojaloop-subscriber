@@ -1,0 +1,14 @@
+# Environment-specific configuration, owned and edited by CCH - fill in the two values below
+# with your own environment's real addresses, then kubectl apply this file alongside the rest
+# of the manifest set. Nothing else in this manifest set needs to change when these values do.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cch-mla-env
+  namespace: mla
+data:
+  # The Kafka broker address reachable from this cluster.
+  KAFKA_BROKERS: "<YOUR-KAFKA-BROKER-ADDRESS>"
+  # The PPA address, once the network path between this cluster and PPA is established.
+  # Must be the single stable PPA service address, never an individual replica.
+  PPA_BASE_URL: "<YOUR-PPA-ADDRESS>"

@@ -33,6 +33,8 @@ export interface EnvelopePipelineDeps {
   readonly secretStore: PiiSecretStore;
   readonly correlationId: string;
   readonly timestamp: string;
+  /** Testing-only bypass (JWS_VALIDATION_DISABLED). `verifyJws` is skipped entirely when `true`. */
+  readonly jwsValidationDisabled: boolean;
 }
 
 export const buildEnvelopeFromKafkaValue = (value: string | null, deps: EnvelopePipelineDeps): EnvelopePipelineOutcome => {
@@ -43,16 +45,19 @@ export const buildEnvelopeFromKafkaValue = (value: string | null, deps: Envelope
 
   const { record, eventType, body } = ingested;
 
-  // No exemption applies to any event type - `verifyJws` runs unconditionally for every `forwarded` outcome Phase 2 produces.
-  const verification = verifyJws(record, body, deps.keyStore);
-  if (verification.outcome === 'missing-signature') {
-    return { outcome: 'skipped', reason: 'missing-signature', eventType };
-  }
-  if (verification.outcome === 'key-unavailable') {
-    return { outcome: 'skipped', reason: 'key-source-unavailable', detail: verification.reason, eventType };
-  }
-  if (verification.outcome === 'invalid-signature') {
-    return { outcome: 'skipped', reason: 'invalid-signature', detail: verification.reason, eventType };
+  // No exemption applies to any event type when enabled - `verifyJws` runs for every `forwarded`
+  // outcome Phase 2 produces, unless the testing-only JWS_VALIDATION_DISABLED bypass is active.
+  if (!deps.jwsValidationDisabled) {
+    const verification = verifyJws(record, body, deps.keyStore);
+    if (verification.outcome === 'missing-signature') {
+      return { outcome: 'skipped', reason: 'missing-signature', eventType };
+    }
+    if (verification.outcome === 'key-unavailable') {
+      return { outcome: 'skipped', reason: 'key-source-unavailable', detail: verification.reason, eventType };
+    }
+    if (verification.outcome === 'invalid-signature') {
+      return { outcome: 'skipped', reason: 'invalid-signature', detail: verification.reason, eventType };
+    }
   }
 
   // Fail-closed, always: a secret unavailable here never forwards the event with raw PII.

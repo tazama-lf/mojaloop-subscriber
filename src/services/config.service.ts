@@ -186,6 +186,7 @@ const loadPpa = (env: Environment): Configuration['ppa'] => {
 /** `publicKeyDir` has no default - a missing value must not silently fall back to this repo's own local-harness key directory. */
 const loadJws = (env: Environment): Configuration['jws'] => ({
   publicKeyDir: readRequiredString(env, 'JWS_PUBLIC_KEY_DIR'),
+  validationDisabled: readBoolean(env, 'JWS_VALIDATION_DISABLED', false),
   maxRetries: readNumber(env, 'JWS_MAX_RETRIES', DEFAULT_JWS_MAX_RETRIES, RETRY_COUNT_BOUNDS),
   retryBaseMs: readNumber(env, 'JWS_RETRY_BASE_MS', DEFAULT_JWS_RETRY_BASE_MS, RETRY_BASE_MS_BOUNDS),
   circuitBreakerThreshold: readNumber(

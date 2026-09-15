@@ -63,6 +63,13 @@ const build = (): Service => {
   const logger = new LoggerService(config.functionName, config.logLevel, config.logPretty);
 
   const metrics = new PromClientMetrics(config.functionName);
+  metrics.setJwsValidationBypassed(config.jws.validationDisabled);
+  if (config.jws.validationDisabled) {
+    logger.warn(
+      'JWS_VALIDATION_DISABLED=true - signature verification is BYPASSED. Every record is treated as signature-valid. This must only run for an explicitly agreed testing window.',
+      { serviceOperation: 'start' },
+    );
+  }
   const alert = new WebhookAlertClient(config.alert, metrics, logger);
   const kafka = config.kafka.enabled ? new KafkaClient(config.kafka, logger, metrics) : undefined;
   const keyStore = new FilePublicKeyStoreClient(
@@ -127,6 +134,7 @@ const connectKafka = async (service: Service): Promise<void> => {
         secretStore: service.secretStore,
         jwsRetry: service.config.jws,
         jwsBreaker: service.jwsBreaker,
+        jwsValidationDisabled: service.config.jws.validationDisabled,
         piiRetry: service.config.pii,
         piiBreaker: service.piiBreaker,
         ppaClient: service.ppaClient,

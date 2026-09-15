@@ -34,6 +34,8 @@ export interface IngestionHandlerDeps {
   /** The DFSP public-key store's own retry/breaker config, independent of `piiRetry` even though the shipped defaults mirror it. */
   readonly jwsRetry: Pick<Configuration['jws'], 'maxRetries' | 'retryBaseMs' | 'circuitBreakerThreshold' | 'reprobeIntervalMs'>;
   readonly jwsBreaker: CircuitBreaker;
+  /** Testing-only bypass (JWS_VALIDATION_DISABLED), threaded straight to `buildEnvelopeFromKafkaValue`. */
+  readonly jwsValidationDisabled: boolean;
   readonly piiRetry: Pick<Configuration['pii'], 'maxRetries' | 'retryBaseMs' | 'circuitBreakerThreshold' | 'reprobeIntervalMs'>;
   readonly piiBreaker: CircuitBreaker;
   readonly ppaClient: PpaClient;
@@ -71,6 +73,7 @@ export const createIngestionHandler =
       secretStore,
       jwsRetry,
       jwsBreaker,
+      jwsValidationDisabled,
       piiRetry,
       piiBreaker,
       ppaClient,
@@ -93,7 +96,13 @@ export const createIngestionHandler =
       // carry a `let` variable's narrowing into a nested function body that
       // can be invoked again later (`runTransientRetryBurst`, `parkAndReprobeTransient`).
       const attempt = (): EnvelopePipelineOutcome =>
-        buildEnvelopeFromKafkaValue(message.value, { keyStore, secretStore, correlationId: correlationId!, timestamp });
+        buildEnvelopeFromKafkaValue(message.value, {
+          keyStore,
+          secretStore,
+          correlationId: correlationId!,
+          timestamp,
+          jwsValidationDisabled,
+        });
 
       const jwsDomain: TransientDependencyDomain = {
         reason: 'key-source-unavailable',

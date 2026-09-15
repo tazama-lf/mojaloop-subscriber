@@ -111,6 +111,7 @@ const baseDeps = (keyStore: PublicKeyStore, secretStore: PiiSecretStore = buildS
   secretStore,
   correlationId: 'test-correlation-id',
   timestamp: '2026-01-01T00:00:00.000Z',
+  jwsValidationDisabled: false,
 });
 
 describe('buildEnvelopeFromKafkaValue - the composed Phase 2 + Phase 3 + Phase 4 decision', () => {
@@ -238,6 +239,21 @@ describe('buildEnvelopeFromKafkaValue - the composed Phase 2 + Phase 3 + Phase 4
     const result = buildEnvelopeFromKafkaValue(JSON.stringify(stripped), baseDeps(buildKeyStore({})));
 
     expect(result).toEqual({ outcome: 'skipped', reason: 'missing-signature', eventType: 'QUOTE' });
+  });
+
+  it('JWS_VALIDATION_DISABLED forwards a record with no signature at all, skipping verifyJws entirely', () => {
+    const record = findRecord(cases, 'postQuotes', 'start');
+    const stripped: AuditRecordBody = {
+      ...record,
+      content: { ...record.content, headers: { ...record.content.headers, 'fspiop-signature': undefined } },
+    };
+
+    const result = buildEnvelopeFromKafkaValue(JSON.stringify(stripped), {
+      ...baseDeps(buildKeyStore({})),
+      jwsValidationDisabled: true,
+    });
+
+    expect(result.outcome).toBe('forwarded');
   });
 
   it("a key-source outage is surfaced distinctly from an invalid signature, with the store's own reason carried through", () => {

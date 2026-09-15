@@ -40,6 +40,9 @@ export interface PpaConfig {
 /** A directory of `<dfspId>.pem` files, watched for changes so adding a key never requires a restart. */
 export interface JwsConfig {
   publicKeyDir: string;
+  /** Testing-only bypass, defaults `false`. When `true`, `verifyJws` never runs - every record is
+   * treated as signature-valid. Loudly observable (mla_jws_validation_bypassed). */
+  validationDisabled: boolean;
   /** Retries after the initial attempt before an event is parked. Mirrors `PiiConfig.maxRetries`'s own default (3). */
   maxRetries: number;
   /** Base backoff in ms for the exponential 1x/2x/4x sequence, before jitter. Mirrors `PiiConfig.retryBaseMs`'s own default (1000). */
