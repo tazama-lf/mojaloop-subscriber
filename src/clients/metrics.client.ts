@@ -20,6 +20,7 @@ export class PromClientMetrics implements Metrics {
   private readonly piiBreakerState: Gauge;
   private readonly jwsBreakerState: Gauge;
   private readonly jwsValidationBypassed: Gauge;
+  private readonly ppaMtlsBypassed: Gauge;
   private readonly ppaBreakerState: Gauge<'partition'>;
   private readonly partitionPaused: Gauge<'partition'>;
   private readonly parkAgeSeconds: Gauge<'partition'>;
@@ -81,6 +82,11 @@ export class PromClientMetrics implements Metrics {
     this.jwsValidationBypassed = new Gauge({
       name: `${METRIC_PREFIX}jws_validation_bypassed`,
       help: 'Whether JWS signature verification is disabled by JWS_VALIDATION_DISABLED: 1 while bypassed, 0 (the required default) otherwise. Set once at boot - a scoped, reversible testing-only escape hatch, never production-safe.',
+      registers: [this.registry],
+    });
+    this.ppaMtlsBypassed = new Gauge({
+      name: `${METRIC_PREFIX}ppa_mtls_bypassed`,
+      help: 'Whether PPA delivery mTLS is disabled by PPA_MTLS_DISABLED: 1 while bypassed (plain HTTP, no client certificate), 0 (the required default) otherwise. Set once at boot - a scoped, reversible testing-only escape hatch, never production-safe.',
       registers: [this.registry],
     });
     this.ppaBreakerState = new Gauge({
@@ -155,6 +161,10 @@ export class PromClientMetrics implements Metrics {
 
   setJwsValidationBypassed(bypassed: boolean): void {
     this.jwsValidationBypassed.set(bypassed ? 1 : 0);
+  }
+
+  setPpaMtlsBypassed(bypassed: boolean): void {
+    this.ppaMtlsBypassed.set(bypassed ? 1 : 0);
   }
 
   setPpaBreakerState(partition: number, open: boolean): void {

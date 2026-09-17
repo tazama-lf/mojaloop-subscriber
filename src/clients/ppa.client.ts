@@ -12,19 +12,24 @@ import type { PpaClient, PpaDeliveryResult } from '../interfaces/ppa.interface';
 
 /**
  * The `PpaClient` port's only implementation.
- * Certs read once at construction.
+ * Certs read once at construction - skipped entirely when `mtlsDisabled` (PPA_MTLS_DISABLED).
  */
 export class HttpsPpaClient implements PpaClient {
   private readonly host: string;
   private readonly port: string;
   private readonly timeoutMs: number;
-  private readonly tlsOptions: { readonly key: Buffer; readonly cert: Buffer; readonly ca: Buffer };
+  /** `undefined` exactly when `mtlsDisabled` is set - `deliver()` branches on `mtlsDisabled` itself, never on this being present, so the two can never drift apart. */
+  private readonly tlsOptions?: { readonly key: Buffer; readonly cert: Buffer; readonly ca: Buffer };
+  private readonly mtlsDisabled: boolean;
   private readonly logger: Logger;
   /** A genuinely different destination from `baseUrl`, not just a different path on it - see `probeReady`. */
   private readonly healthUrl: URL;
 
   constructor(
-    config: Pick<Configuration['ppa'], 'baseUrl' | 'healthBaseUrl' | 'timeoutMs' | 'clientCertPath' | 'clientKeyPath' | 'caCertPath'>,
+    config: Pick<
+      Configuration['ppa'],
+      'baseUrl' | 'healthBaseUrl' | 'timeoutMs' | 'mtlsDisabled' | 'clientCertPath' | 'clientKeyPath' | 'caCertPath'
+    >,
     logger: Logger,
   ) {
     this.logger = logger;
@@ -33,11 +38,14 @@ export class HttpsPpaClient implements PpaClient {
     this.port = url.port;
     this.healthUrl = new URL(config.healthBaseUrl);
     this.timeoutMs = config.timeoutMs;
-    this.tlsOptions = {
-      key: readFileSync(config.clientKeyPath),
-      cert: readFileSync(config.clientCertPath),
-      ca: readFileSync(config.caCertPath),
-    };
+    this.mtlsDisabled = config.mtlsDisabled;
+    this.tlsOptions = config.mtlsDisabled
+      ? undefined
+      : {
+          key: readFileSync(config.clientKeyPath),
+          cert: readFileSync(config.clientCertPath),
+          ca: readFileSync(config.caCertPath),
+        };
     this.logger.debug(`PPA client configured for ${this.host}:${this.port}, ${String(this.timeoutMs)}ms per-call timeout`, {
       serviceOperation: 'ppa',
     });
@@ -54,7 +62,7 @@ export class HttpsPpaClient implements PpaClient {
       controller.abort();
     }, this.timeoutMs);
 
-    const req = https.request({
+    const options: https.RequestOptions = {
       host: this.host,
       port: this.port,
       path,
@@ -62,7 +70,8 @@ export class HttpsPpaClient implements PpaClient {
       headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) },
       signal: controller.signal,
       ...this.tlsOptions,
-    });
+    };
+    const req = this.mtlsDisabled ? http.request(options) : https.request(options);
 
     req.on('socket', (socket) => {
       socket.once('connect', () => {
@@ -108,7 +117,7 @@ export class HttpsPpaClient implements PpaClient {
         path: '/health/ready',
         method: 'GET',
         signal: controller.signal,
-        ...(secure ? { ca: this.tlsOptions.ca } : {}),
+        ...(secure && this.tlsOptions !== undefined ? { ca: this.tlsOptions.ca } : {}),
       };
       const req = secure ? https.request(options) : http.request(options);
       req.end();

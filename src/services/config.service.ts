@@ -160,9 +160,10 @@ const loadKafka = (env: Environment): Configuration['kafka'] => {
   };
 };
 
-/** `baseUrl` and the three cert paths carry no default - an mTLS identity and address are security-relevant settings, never defaulted. */
+/** `baseUrl` and the three cert paths carry no default - an mTLS identity and address are security-relevant settings, never defaulted. The cert paths become optional the moment `PPA_MTLS_DISABLED` is explicitly set - see its own doc comment (config.interface.ts). */
 const loadPpa = (env: Environment): Configuration['ppa'] => {
   const baseUrl = readRequiredString(env, 'PPA_BASE_URL');
+  const mtlsDisabled = readBoolean(env, 'PPA_MTLS_DISABLED', false);
   return {
     baseUrl,
     // Independent of, and defaulting to, baseUrl.
@@ -177,9 +178,10 @@ const loadPpa = (env: Environment): Configuration['ppa'] => {
       CIRCUIT_BREAKER_THRESHOLD_BOUNDS,
     ),
     reprobeIntervalMs: readNumber(env, 'PPA_REPROBE_INTERVAL_MS', DEFAULT_PPA_REPROBE_INTERVAL_MS, INTERVAL_MS_BOUNDS),
-    clientCertPath: readRequiredString(env, 'PPA_CLIENT_CERT_PATH'),
-    clientKeyPath: readRequiredString(env, 'PPA_CLIENT_KEY_PATH'),
-    caCertPath: readRequiredString(env, 'PPA_CA_CERT_PATH'),
+    mtlsDisabled,
+    clientCertPath: mtlsDisabled ? readString(env, 'PPA_CLIENT_CERT_PATH', '') : readRequiredString(env, 'PPA_CLIENT_CERT_PATH'),
+    clientKeyPath: mtlsDisabled ? readString(env, 'PPA_CLIENT_KEY_PATH', '') : readRequiredString(env, 'PPA_CLIENT_KEY_PATH'),
+    caCertPath: mtlsDisabled ? readString(env, 'PPA_CA_CERT_PATH', '') : readRequiredString(env, 'PPA_CA_CERT_PATH'),
   };
 };
 

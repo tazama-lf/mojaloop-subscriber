@@ -89,12 +89,16 @@ const failAfterConnect = (req: FakeRequest, err: NodeJS.ErrnoException, withSecu
 
 const buildLogger = (): jest.Mocked<Logger> => ({ log: jest.fn(), warn: jest.fn(), debug: jest.fn(), error: jest.fn() });
 
-const CONFIG: Pick<Configuration['ppa'], 'baseUrl' | 'healthBaseUrl' | 'timeoutMs' | 'clientCertPath' | 'clientKeyPath' | 'caCertPath'> = {
+const CONFIG: Pick<
+  Configuration['ppa'],
+  'baseUrl' | 'healthBaseUrl' | 'timeoutMs' | 'mtlsDisabled' | 'clientCertPath' | 'clientKeyPath' | 'caCertPath'
+> = {
   baseUrl: 'https://ppa.internal:4443',
   // Defaults to baseUrl (qa-review-findings.md F-05) - the same host, over https, so probeReady's tests below
   // exercise the same mocked https.request infrastructure deliver's tests already use.
   healthBaseUrl: 'https://ppa.internal:4443',
   timeoutMs: 2000,
+  mtlsDisabled: false,
   clientCertPath: '/certs/client.crt',
   clientKeyPath: '/certs/client.key',
   caCertPath: '/certs/ca.crt',
@@ -143,6 +147,42 @@ describe('HttpsPpaClient - the PpaClient port (US-MLA-06)', () => {
     expect(fsModule.readFileSync).toHaveBeenCalledWith('/certs/client.key');
     expect(fsModule.readFileSync).toHaveBeenCalledWith('/certs/client.crt');
     expect(fsModule.readFileSync).toHaveBeenCalledWith('/certs/ca.crt');
+  });
+
+  describe('PPA_MTLS_DISABLED (dev-only plain-HTTP delivery)', () => {
+    const mtlsDisabledConfig = { ...CONFIG, mtlsDisabled: true };
+
+    it('never reads any cert/key material when mtlsDisabled is true', () => {
+      const fsModule = jest.requireMock<{ readFileSync: jest.Mock }>('node:fs');
+      new HttpsPpaClient(mtlsDisabledConfig, buildLogger());
+
+      expect(fsModule.readFileSync).not.toHaveBeenCalled();
+    });
+
+    it('delivers over plain HTTP, with no TLS options, when mtlsDisabled is true', async () => {
+      const req = new FakeRequest();
+      respondWith(req, 200);
+      (http.request as jest.Mock).mockReturnValue(req);
+
+      await new HttpsPpaClient(mtlsDisabledConfig, buildLogger()).deliver(buildEnvelope());
+
+      expect(http.request).toHaveBeenCalledWith(expect.objectContaining({ host: 'ppa.internal', port: '4443', method: 'POST' }));
+      const options = (http.request as jest.Mock).mock.calls[0]?.[0] as Record<string, unknown>;
+      expect(options.key).toBeUndefined();
+      expect(options.cert).toBeUndefined();
+      expect(options.ca).toBeUndefined();
+      expect(https.request).not.toHaveBeenCalled();
+    });
+
+    it('still classifies the plain-HTTP response identically to a real mTLS one', async () => {
+      const req = new FakeRequest();
+      respondWith(req, 200);
+      (http.request as jest.Mock).mockReturnValue(req);
+
+      const result = await new HttpsPpaClient(mtlsDisabledConfig, buildLogger()).deliver(buildEnvelope());
+
+      expect(result).toEqual({ outcome: 'success' });
+    });
   });
 
   it('addresses PPA via one stable host/port parsed from baseUrl, never per-call', async () => {

@@ -74,10 +74,31 @@ describe('loadConfiguration', () => {
         retryBaseMs: 1000,
         circuitBreakerThreshold: 5,
         reprobeIntervalMs: 10_000,
+        mtlsDisabled: false,
         clientCertPath: 'tools/ppa-stub/certs/client.crt',
         clientKeyPath: 'tools/ppa-stub/certs/client.key',
         caCertPath: 'tools/ppa-stub/certs/ca.crt',
       });
+    });
+
+    it('defaults PPA_MTLS_DISABLED to false (mTLS enabled) - the only safe default for a security-relevant setting', () => {
+      expect(loadConfiguration(minimalSecurityConfig).ppa.mtlsDisabled).toBe(false);
+    });
+
+    it('honours an explicit PPA_MTLS_DISABLED=true, and no longer requires the three cert paths', () => {
+      const env: Environment = {
+        PPA_BASE_URL: 'https://localhost:4443',
+        PPA_MTLS_DISABLED: 'true',
+        JWS_PUBLIC_KEY_DIR: 'tools/dfsp-keys/store',
+        PII_SECRET_PATH: 'tools/pii-secret/generated/local.secret',
+      };
+
+      const config = loadConfiguration(env);
+
+      expect(config.ppa.mtlsDisabled).toBe(true);
+      expect(config.ppa.clientCertPath).toBe('');
+      expect(config.ppa.clientKeyPath).toBe('');
+      expect(config.ppa.caCertPath).toBe('');
     });
 
     it("defaults PII's own numeric retry/breaker fields to plan.md §7.1 #1 / §8.1 #2's recommended defaults, once the security-relevant fields (F-03) are supplied", () => {
@@ -162,6 +183,7 @@ describe('loadConfiguration', () => {
         PPA_RETRY_BASE_MS: '250',
         PPA_CIRCUIT_BREAKER_THRESHOLD: '8',
         PPA_REPROBE_INTERVAL_MS: '30000',
+        PPA_MTLS_DISABLED: 'false',
         PPA_CLIENT_CERT_PATH: '/mnt/ppa-mtls/client.crt',
         PPA_CLIENT_KEY_PATH: '/mnt/ppa-mtls/client.key',
         PPA_CA_CERT_PATH: '/mnt/ppa-mtls/ca.crt',
@@ -200,6 +222,7 @@ describe('loadConfiguration', () => {
       expect(config.ppa.retryBaseMs).toBe(250);
       expect(config.ppa.circuitBreakerThreshold).toBe(8);
       expect(config.ppa.reprobeIntervalMs).toBe(30_000);
+      expect(config.ppa.mtlsDisabled).toBe(false);
       expect(config.ppa.clientCertPath).toBe('/mnt/ppa-mtls/client.crt');
       expect(config.ppa.clientKeyPath).toBe('/mnt/ppa-mtls/client.key');
       expect(config.ppa.caCertPath).toBe('/mnt/ppa-mtls/ca.crt');

@@ -29,11 +29,15 @@ export interface PpaConfig {
   /** Consecutive failures, per partition, before that partition's own `PpaCircuitBreaker` trips. */
   circuitBreakerThreshold: number;
   reprobeIntervalMs: number;
-  /** MLA's own client certificate, presented to PPA during the mTLS handshake. */
+  /** Testing-only bypass, defaults `false`. When `true`, `deliver()` speaks plain HTTP with no client
+   * certificate - the four business endpoints normally require mTLS unconditionally. Loudly observable
+   * (mla_ppa_mtls_bypassed). The three cert paths below are not required when this is set. */
+  mtlsDisabled: boolean;
+  /** MLA's own client certificate, presented to PPA during the mTLS handshake. Not required when `mtlsDisabled` is true. */
   clientCertPath: string;
-  /** The private key matching `clientCertPath`. */
+  /** The private key matching `clientCertPath`. Not required when `mtlsDisabled` is true. */
   clientKeyPath: string;
-  /** The CA certificate MLA trusts PPA's server certificate against. */
+  /** The CA certificate MLA trusts PPA's server certificate against. Not required when `mtlsDisabled` is true. */
   caCertPath: string;
 }
 

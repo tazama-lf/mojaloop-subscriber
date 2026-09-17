@@ -82,6 +82,13 @@ const build = (): Service => {
   const jwsBreaker = new CircuitBreaker(config.jws.circuitBreakerThreshold);
   const secretStore = new FilePiiSecretClient(config.pii.secretPath, logger);
   const piiBreaker = new CircuitBreaker(config.pii.circuitBreakerThreshold);
+  metrics.setPpaMtlsBypassed(config.ppa.mtlsDisabled);
+  if (config.ppa.mtlsDisabled) {
+    logger.warn(
+      'PPA_MTLS_DISABLED=true - PPA delivery is UNAUTHENTICATED plain HTTP, no client certificate. This must only run for an explicitly agreed testing window.',
+      { serviceOperation: 'start' },
+    );
+  }
   const ppaClient = new HttpsPpaClient(config.ppa, logger);
   const ppaBreaker = new PpaCircuitBreaker(config.ppa.circuitBreakerThreshold);
   const parkRegistry = new ParkRegistry();
