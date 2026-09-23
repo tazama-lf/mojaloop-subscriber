@@ -33,9 +33,6 @@ spec:
             - name: ppa-mtls
               mountPath: /secrets/ppa-mtls
               readOnly: true
-            - name: jws-keys
-              mountPath: /secrets/jws-keys
-              readOnly: true
             - name: pii-secret
               mountPath: /secrets/pii-secret
               readOnly: true
@@ -46,8 +43,6 @@ spec:
               value: /secrets/ppa-mtls/client.key
             - name: PPA_CA_CERT_PATH
               value: /secrets/ppa-mtls/ca.crt
-            - name: JWS_PUBLIC_KEY_DIR
-              value: /secrets/jws-keys
             - name: PII_SECRET_PATH
               value: /secrets/pii-secret/secret
           livenessProbe:
@@ -66,8 +61,6 @@ spec:
       volumes:
         - name: ppa-mtls
           secret: { secretName: cch-mla-ppa-mtls }
-        - name: jws-keys
-          secret: { secretName: cch-mla-jws-keys } # or an MCM-backed config instead - see README.md
         - name: pii-secret
           secret: { secretName: cch-mla-pii-secret }
 ---

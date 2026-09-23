@@ -21,10 +21,8 @@ CCH cluster.
 | `KAFKA_GROUP_ID` | `paysys_cch_mla` | Set. Confirmed not to conflict with existing consumer groups. Must remain dedicated to MLA — a shared or reused consumer group can disrupt existing payment processing. |
 | `KAFKA_AUDIT_TOPIC` | `topic-event-audit` | Confirm this matches the deployment target (12 partitions, 7-day / 250MB retention). |
 | `PPA_BASE_URL` | placeholder in `02-env-configmap.yaml` | **Pending** — set once the network path between MLA and PPA is established and the PPA address is available. |
-| `JWS_VALIDATION_DISABLED` | `false` | Set, and must stay `false` outside an explicitly agreed testing window — see "Signature Validation" below. |
 | Registry access | see below | Set. |
 | mTLS certificates (MLA → PPA) | see below | Interim certificates provided; target architecture agreed — see "Certificate Provisioning". |
-| JWS public keys | not provisioned | **Pending** delivery of DFSP public keys. |
 | PII tokenization secret | not provisioned | **Pending** finalization of secret provisioning and rotation procedure. |
 | Metrics / health scraping | no action required | `/metrics` and `/health/*` are exposed on the Service; connect your monitoring once the deployment is confirmed reachable. |
 
@@ -58,9 +56,9 @@ CCH cluster.
    kubectl apply -f 03-mla-deployment.yaml
    ```
 
-**Note:** the pod will not reach `Ready` until the `cch-mla-jws-keys` and `cch-mla-pii-secret` secrets
-also exist, as readiness depends on both the Kafka connection and successful loading of the PII secret.
-These two secrets are pending separately (see the table above) and are not created by these steps.
+**Note:** the pod will not reach `Ready` until the `cch-mla-pii-secret` secret also exists, as readiness
+depends on both the Kafka connection and successful loading of the PII secret. That secret is pending
+separately (see the table above) and is not created by these steps.
 
 ## Registry Access
 
@@ -76,17 +74,6 @@ The image reference in `03-mla-deployment.yaml` is pinned by digest rather than 
 reference can never resolve to different content later. As new builds are pushed, a new digest is
 issued each time; the digest is expected to change between deployment rounds while testing is ongoing,
 and will stabilize once a build is finalized.
-
-## Signature Validation
-
-`JWS_VALIDATION_DISABLED` (default `false`) is a testing-only bypass: when `true`, MLA treats every
-record as signature-valid without checking it. It exists because DFSP signature keys are not yet
-provisioned end to end, and must never run outside an explicitly agreed testing window — it is not a
-substitute for the hub's own signature checks and is not intended as a long-term configuration.
-
-Enabling it is loudly observable, on purpose: a `WARN`-level log line at startup, and the
-`mla_jws_validation_bypassed` metric (`1` while active) so it can be alerted on independently of this
-document.
 
 ## Certificate Provisioning
 
@@ -114,7 +101,6 @@ material is never committed. To complete the trust relationship in the interim:
 
 ## Outstanding Items
 
-- **JWS public keys** — required for signature verification; not yet provisioned.
 - **PII tokenization secret** — provisioning and rotation procedure still to be finalized.
 - **Network policy** — an egress rule restricting MLA's outbound traffic to the PPA endpoint should be
   added once that endpoint's address is finalized.
