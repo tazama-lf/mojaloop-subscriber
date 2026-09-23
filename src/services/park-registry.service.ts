@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /** Which reprobe loop currently owns a parked partition's pause/resume. */
-export type ParkKind = 'jws' | 'pii' | 'ppa';
+export type ParkKind = 'pii' | 'ppa';
 
 /** The read-only view `park-watchdog.service.ts` iterates - never the live entry itself, so a `tick*`/`deregister` call from the reprobe loop cannot mutate a snapshot already handed out. */
 export interface ParkSnapshot {

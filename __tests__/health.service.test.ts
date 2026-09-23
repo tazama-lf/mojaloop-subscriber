@@ -3,7 +3,6 @@ import {
   buildLiveness,
   buildReadiness,
   createHealthProvider,
-  resolveJwsKeyStoreReadiness,
   resolveKafkaReadiness,
   resolvePiiSecretReadiness,
 } from '../src/services/health.service';
@@ -33,16 +32,6 @@ describe('resolvePiiSecretReadiness', () => {
   });
 });
 
-describe('resolveJwsKeyStoreReadiness (qa-review-findings.md F-01)', () => {
-  it('reports UP when the key store loaded', () => {
-    expect(resolveJwsKeyStoreReadiness(true)).toBe('UP');
-  });
-
-  it('reports DOWN when the key store did not load - no DISABLED branch, mirroring the PII secret', () => {
-    expect(resolveJwsKeyStoreReadiness(false)).toBe('DOWN');
-  });
-});
-
 describe('buildLiveness', () => {
   it('reports UP for the named service', () => {
     expect(buildLiveness('cch-mla')).toEqual({ status: 'UP', service: 'cch-mla' });
@@ -50,88 +39,47 @@ describe('buildLiveness', () => {
 });
 
 describe('buildReadiness', () => {
-  it('is ready when the consumer is connected, the secret loaded, and the key store loaded', () => {
-    expect(buildReadiness('cch-mla', 'UP', 'UP', 'UP')).toEqual({
-      status: 'UP',
-      service: 'cch-mla',
-      kafka: 'UP',
-      piiSecret: 'UP',
-      jwsKeyStore: 'UP',
-    });
+  it('is ready when the consumer is connected and the secret loaded', () => {
+    expect(buildReadiness('cch-mla', 'UP', 'UP')).toEqual({ status: 'UP', service: 'cch-mla', kafka: 'UP', piiSecret: 'UP' });
   });
 
-  it('is ready when the consumer is deliberately disabled and both stores loaded - an absent broker is the configured intent', () => {
-    expect(buildReadiness('cch-mla', 'DISABLED', 'UP', 'UP')).toEqual({
-      status: 'UP',
-      service: 'cch-mla',
-      kafka: 'DISABLED',
-      piiSecret: 'UP',
-      jwsKeyStore: 'UP',
-    });
+  it('is ready when the consumer is deliberately disabled and the secret loaded - an absent broker is the configured intent', () => {
+    expect(buildReadiness('cch-mla', 'DISABLED', 'UP')).toEqual({ status: 'UP', service: 'cch-mla', kafka: 'DISABLED', piiSecret: 'UP' });
   });
 
-  it('is not ready when the consumer is enabled but disconnected, even with both stores loaded', () => {
-    expect(buildReadiness('cch-mla', 'DOWN', 'UP', 'UP')).toEqual({
-      status: 'DOWN',
-      service: 'cch-mla',
-      kafka: 'DOWN',
-      piiSecret: 'UP',
-      jwsKeyStore: 'UP',
-    });
+  it('is not ready when the consumer is enabled but disconnected, even with the secret loaded', () => {
+    expect(buildReadiness('cch-mla', 'DOWN', 'UP')).toEqual({ status: 'DOWN', service: 'cch-mla', kafka: 'DOWN', piiSecret: 'UP' });
   });
 
-  it('is not ready when the PII secret failed to load, even with Kafka and the key store fully healthy (US-PII-02 AC)', () => {
-    expect(buildReadiness('cch-mla', 'UP', 'DOWN', 'UP')).toEqual({
-      status: 'DOWN',
-      service: 'cch-mla',
-      kafka: 'UP',
-      piiSecret: 'DOWN',
-      jwsKeyStore: 'UP',
-    });
+  it('is not ready when the PII secret failed to load, even with Kafka fully healthy (US-PII-02 AC)', () => {
+    expect(buildReadiness('cch-mla', 'UP', 'DOWN')).toEqual({ status: 'DOWN', service: 'cch-mla', kafka: 'UP', piiSecret: 'DOWN' });
   });
 
-  it('is not ready when the DFSP public-key store failed to load, even with Kafka and the PII secret fully healthy (qa-review-findings.md F-01)', () => {
-    expect(buildReadiness('cch-mla', 'UP', 'UP', 'DOWN')).toEqual({
-      status: 'DOWN',
-      service: 'cch-mla',
-      kafka: 'UP',
-      piiSecret: 'UP',
-      jwsKeyStore: 'DOWN',
-    });
+  it('is not ready when both are down', () => {
+    expect(buildReadiness('cch-mla', 'DOWN', 'DOWN')).toEqual({ status: 'DOWN', service: 'cch-mla', kafka: 'DOWN', piiSecret: 'DOWN' });
   });
 
-  it('is not ready when all three are down', () => {
-    expect(buildReadiness('cch-mla', 'DOWN', 'DOWN', 'DOWN')).toEqual({
-      status: 'DOWN',
-      service: 'cch-mla',
-      kafka: 'DOWN',
-      piiSecret: 'DOWN',
-      jwsKeyStore: 'DOWN',
-    });
+  it('reports exactly two readiness inputs - Kafka and the PII secret', () => {
+    expect(Object.keys(buildReadiness('cch-mla', 'UP', 'UP')).sort()).toEqual(['kafka', 'piiSecret', 'service', 'status']);
   });
 });
 
 describe('createHealthProvider', () => {
-  it('re-reads consumer, secret, and key-store state on every readiness call rather than capturing it once', () => {
+  it('re-reads consumer and secret state on every readiness call rather than capturing it once', () => {
     let connected = false;
     let secretLoaded = false;
-    let keyStoreLoaded = false;
     const provider = createHealthProvider(
       'cch-mla',
       () => resolveKafkaReadiness(true, connected),
       () => resolvePiiSecretReadiness(secretLoaded),
-      () => resolveJwsKeyStoreReadiness(keyStoreLoaded),
     );
 
     expect(provider.readiness().status).toBe('DOWN');
 
     connected = true;
-    expect(provider.readiness().status).toBe('DOWN'); // secret and key store still not loaded
+    expect(provider.readiness().status).toBe('DOWN'); // secret still not loaded
 
     secretLoaded = true;
-    expect(provider.readiness().status).toBe('DOWN'); // key store still not loaded
-
-    keyStoreLoaded = true;
     expect(provider.readiness().status).toBe('UP');
     expect(provider.liveness()).toEqual({ status: 'UP', service: 'cch-mla' });
   });

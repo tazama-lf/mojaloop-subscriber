@@ -17,12 +17,9 @@ const buildMetrics = (): jest.Mocked<Metrics> => ({
   incrementSkip: jest.fn(),
   incrementRejection: jest.fn(),
   incrementTokenizationFailure: jest.fn(),
-  incrementKeyStoreUnavailable: jest.fn(),
   incrementForwarded: jest.fn(),
   incrementDeliveryOutcome: jest.fn(),
   setPiiBreakerState: jest.fn(),
-  setJwsBreakerState: jest.fn(),
-  setJwsValidationBypassed: jest.fn(),
   setPpaMtlsBypassed: jest.fn(),
   setPpaBreakerState: jest.fn(),
   setPartitionPaused: jest.fn(),
@@ -36,16 +33,14 @@ const buildMetrics = (): jest.Mocked<Metrics> => ({
 
 const buildLogger = (): jest.Mocked<Logger> => ({ log: jest.fn(), warn: jest.fn(), debug: jest.fn(), error: jest.fn() });
 
-const context: LogContext = { correlationId: 'corr-1', eventType: 'QUOTE', serviceOperation: 'ingestion.jws' };
+const context: LogContext = { correlationId: 'corr-1', eventType: 'QUOTE', serviceOperation: 'ingestion.ppa-delivery' };
 
 describe('WebhookAlertClient - the metrics-based sink (always active)', () => {
   it.each([
-    ['raiseSecurityAlert', 'signature', 'failure'],
     ['raiseRejectionAlert', 'rejection', 'failure'],
     ['raiseRetryExhaustionAlert', 'retry-exhaustion', 'informational'],
     ['raiseBreakerTripAlert', 'breaker-trip', 'failure'],
     ['raiseTokenizationFailureAlert', 'tokenization-failure', 'informational'],
-    ['raiseKeyStoreUnavailableAlert', 'keystore-unavailable', 'informational'],
     ['raiseParkStalledAlert', 'park-stalled', 'failure'],
   ] as const)('%s increments mla_alerts_total{type="%s",severity="%s"} via Metrics.incrementAlert', (method, type, severity) => {
     const metrics = buildMetrics();
@@ -60,9 +55,9 @@ describe('WebhookAlertClient - the metrics-based sink (always active)', () => {
     const metrics = buildMetrics();
     const alert = new WebhookAlertClient({ webhookTimeoutMs: 3000 }, metrics, buildLogger());
 
-    alert.raiseSecurityAlert('SECURITY: missing FSPIOP-Signature', context);
+    alert.raiseRejectionAlert('PPA rejected the envelope', context);
 
-    expect(metrics.incrementAlert).toHaveBeenCalledWith('signature', 'failure');
+    expect(metrics.incrementAlert).toHaveBeenCalledWith('rejection', 'failure');
   });
 });
 
@@ -78,7 +73,7 @@ describe('WebhookAlertClient - the webhook sink (optional, config-driven)', () =
     global.fetch = fetchSpy as unknown as typeof fetch;
     const alert = new WebhookAlertClient({ webhookTimeoutMs: 3000 }, buildMetrics(), buildLogger());
 
-    alert.raiseSecurityAlert('SECURITY: missing FSPIOP-Signature', context);
+    alert.raiseRejectionAlert('PPA rejected the envelope', context);
 
     expect(fetchSpy).not.toHaveBeenCalled();
   });
@@ -147,7 +142,7 @@ describe('WebhookAlertClient - the webhook sink (optional, config-driven)', () =
     const config: AlertConfig = { webhookUrl: 'https://alerts.example/hooks/cch-mla', webhookTimeoutMs: 3000 };
     const alert = new WebhookAlertClient(config, buildMetrics(), buildLogger());
 
-    alert.raiseSecurityAlert('SECURITY: missing FSPIOP-Signature', context);
+    alert.raiseRejectionAlert('PPA rejected the envelope', context);
     await jest.advanceTimersByTimeAsync(3000);
 
     expect(abortSpy).toHaveBeenCalledTimes(1);

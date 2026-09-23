@@ -50,10 +50,10 @@ describe('PromClientMetrics', () => {
   it('increments mla_rejected_total by reason', async () => {
     const metrics = new PromClientMetrics(FUNCTION_NAME);
 
-    metrics.incrementRejection('missing-signature');
+    metrics.incrementRejection('incomplete-envelope');
 
     const snapshot = await metrics.render();
-    expect(snapshot).toMatch(/mla_rejected_total\{[^}]*reason="missing-signature"[^}]*\}\s+1/);
+    expect(snapshot).toMatch(/mla_rejected_total\{[^}]*reason="incomplete-envelope"[^}]*\}\s+1/);
   });
 
   it('increments mla_tokenization_failures_total with no labels', async () => {
@@ -64,17 +64,6 @@ describe('PromClientMetrics', () => {
 
     const snapshot = await metrics.render();
     expect(snapshot).toMatch(/mla_tokenization_failures_total\{[^}]*\}\s+2/);
-  });
-
-  it('increments mla_keystore_unavailable_total with no labels (qa-review-findings.md F-01)', async () => {
-    const metrics = new PromClientMetrics(FUNCTION_NAME);
-
-    metrics.incrementKeyStoreUnavailable();
-    metrics.incrementKeyStoreUnavailable();
-    metrics.incrementKeyStoreUnavailable();
-
-    const snapshot = await metrics.render();
-    expect(snapshot).toMatch(/mla_keystore_unavailable_total\{[^}]*\}\s+3/);
   });
 
   it('increments mla_ppa_delivery_outcomes_total by outcome', async () => {
@@ -100,31 +89,7 @@ describe('PromClientMetrics', () => {
     expect(snapshot).toMatch(/mla_pii_breaker_state\{[^}]*\}\s+0/);
   });
 
-  it('sets mla_jws_breaker_state as a single, unlabelled 0/1 gauge, independent of mla_pii_breaker_state (qa-review-findings.md F-01)', async () => {
-    const metrics = new PromClientMetrics(FUNCTION_NAME);
-
-    metrics.setJwsBreakerState(true);
-    let snapshot = await metrics.render();
-    expect(snapshot).toMatch(/mla_jws_breaker_state\{[^}]*\}\s+1/);
-    expect(snapshot).toMatch(/mla_pii_breaker_state\{[^}]*\}\s+0/);
-
-    metrics.setJwsBreakerState(false);
-    snapshot = await metrics.render();
-    expect(snapshot).toMatch(/mla_jws_breaker_state\{[^}]*\}\s+0/);
-  });
-
-  it('sets mla_jws_validation_bypassed as a single 0/1 gauge, defaulting to 0 until set', async () => {
-    const metrics = new PromClientMetrics(FUNCTION_NAME);
-
-    let snapshot = await metrics.render();
-    expect(snapshot).toMatch(/mla_jws_validation_bypassed\{[^}]*\}\s+0/);
-
-    metrics.setJwsValidationBypassed(true);
-    snapshot = await metrics.render();
-    expect(snapshot).toMatch(/mla_jws_validation_bypassed\{[^}]*\}\s+1/);
-  });
-
-  it('sets mla_ppa_mtls_bypassed as a single 0/1 gauge, defaulting to 0 until set - a genuinely independent bypass from mla_jws_validation_bypassed', async () => {
+  it('sets mla_ppa_mtls_bypassed as a single 0/1 gauge, defaulting to 0 until set', async () => {
     const metrics = new PromClientMetrics(FUNCTION_NAME);
 
     let snapshot = await metrics.render();
@@ -193,11 +158,11 @@ describe('PromClientMetrics', () => {
   it('increments mla_alerts_total by type and severity - Phase 6 checklist item 4 (plan.md §9)', async () => {
     const metrics = new PromClientMetrics(FUNCTION_NAME);
 
-    metrics.incrementAlert('signature', 'failure');
+    metrics.incrementAlert('rejection', 'failure');
     metrics.incrementAlert('retry-exhaustion', 'informational');
 
     const snapshot = await metrics.render();
-    expect(snapshot).toMatch(/mla_alerts_total\{[^}]*type="signature"[^}]*severity="failure"[^}]*\}\s+1/);
+    expect(snapshot).toMatch(/mla_alerts_total\{[^}]*type="rejection"[^}]*severity="failure"[^}]*\}\s+1/);
     expect(snapshot).toMatch(/mla_alerts_total\{[^}]*type="retry-exhaustion"[^}]*severity="informational"[^}]*\}\s+1/);
   });
 

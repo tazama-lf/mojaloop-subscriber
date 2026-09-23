@@ -12,10 +12,6 @@ export class WebhookAlertClient implements Alert {
     private readonly logger: Logger,
   ) {}
 
-  raiseSecurityAlert(message: string, context: LogContext): void {
-    this.raise('signature', 'failure', message, context);
-  }
-
   raiseRejectionAlert(message: string, context: LogContext): void {
     this.raise('rejection', 'failure', message, context);
   }
@@ -30,10 +26,6 @@ export class WebhookAlertClient implements Alert {
 
   raiseTokenizationFailureAlert(message: string, context: LogContext): void {
     this.raise('tokenization-failure', 'informational', message, context);
-  }
-
-  raiseKeyStoreUnavailableAlert(message: string, context: LogContext): void {
-    this.raise('keystore-unavailable', 'informational', message, context);
   }
 
   raiseParkStalledAlert(message: string, context: LogContext): void {

@@ -104,7 +104,7 @@ describe('parseSnapshot', () => {
     'mla_ppa_delivery_outcomes_total{outcome="success",service="cch-mla"} 136',
     'mla_ppa_delivery_outcomes_total{outcome="transient",service="cch-mla"} 4',
     'mla_skipped_total{reason="egress",service="cch-mla"} 571',
-    'mla_rejected_total{reason="invalid-signature",service="cch-mla"} 144',
+    'mla_rejected_total{reason="incomplete-envelope",service="cch-mla"} 144',
     'mla_ack_latency_ms_bucket{le="10",service="cch-mla"} 135',
     'mla_ack_latency_ms_bucket{le="200",service="cch-mla"} 136',
     'mla_ack_latency_ms_bucket{le="+Inf",service="cch-mla"} 136',

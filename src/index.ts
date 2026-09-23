@@ -8,7 +8,6 @@ import { LoggerService } from './clients/logger.client';
 import { PromClientMetrics } from './clients/metrics.client';
 import { FilePiiSecretClient } from './clients/pii-secret.client';
 import { HttpsPpaClient } from './clients/ppa.client';
-import { FilePublicKeyStoreClient } from './clients/public-key-store.client';
 import type { Alert } from './interfaces/alert.interface';
 import type { Configuration } from './interfaces/config.interface';
 import type { KafkaConnection } from './interfaces/kafka.interface';
@@ -16,12 +15,7 @@ import type { Logger } from './interfaces/logger.interface';
 import type { Metrics } from './interfaces/metrics.interface';
 import type { PpaClient } from './interfaces/ppa.interface';
 import { loadConfiguration } from './services/config.service';
-import {
-  createHealthProvider,
-  resolveJwsKeyStoreReadiness,
-  resolveKafkaReadiness,
-  resolvePiiSecretReadiness,
-} from './services/health.service';
+import { createHealthProvider, resolveKafkaReadiness, resolvePiiSecretReadiness } from './services/health.service';
 import { CircuitBreaker } from './services/circuit-breaker.service';
 import { createIngestionHandler } from './services/ingestion-consumer.service';
 import { ParkRegistry } from './services/park-registry.service';
@@ -46,8 +40,6 @@ interface Service {
   alert: Alert;
   server: FastifyInstance;
   kafka?: KafkaConnection;
-  keyStore: FilePublicKeyStoreClient;
-  jwsBreaker: CircuitBreaker;
   secretStore: FilePiiSecretClient;
   piiBreaker: CircuitBreaker;
   ppaClient: PpaClient;
@@ -63,23 +55,8 @@ const build = (): Service => {
   const logger = new LoggerService(config.functionName, config.logLevel, config.logPretty);
 
   const metrics = new PromClientMetrics(config.functionName);
-  metrics.setJwsValidationBypassed(config.jws.validationDisabled);
-  if (config.jws.validationDisabled) {
-    logger.warn(
-      'JWS_VALIDATION_DISABLED=true - signature verification is BYPASSED. Every record is treated as signature-valid. This must only run for an explicitly agreed testing window.',
-      { serviceOperation: 'start' },
-    );
-  }
   const alert = new WebhookAlertClient(config.alert, metrics, logger);
   const kafka = config.kafka.enabled ? new KafkaClient(config.kafka, logger, metrics) : undefined;
-  const keyStore = new FilePublicKeyStoreClient(
-    config.jws.publicKeyDir,
-    logger,
-    config.jws.watchRetryIntervalMs,
-    config.jws.reloadDebounceMs,
-  );
-  // Process-wide, not per-partition: a single in-process resource every partition's JWS check reads identically.
-  const jwsBreaker = new CircuitBreaker(config.jws.circuitBreakerThreshold);
   const secretStore = new FilePiiSecretClient(config.pii.secretPath, logger);
   const piiBreaker = new CircuitBreaker(config.pii.circuitBreakerThreshold);
   metrics.setPpaMtlsBypassed(config.ppa.mtlsDisabled);
@@ -97,7 +74,6 @@ const build = (): Service => {
     config.functionName,
     () => resolveKafkaReadiness(config.kafka.enabled, kafka?.isConnected() ?? false),
     () => resolvePiiSecretReadiness(secretStore.getSecret().outcome === 'available'),
-    () => resolveJwsKeyStoreReadiness(keyStore.isLoaded()),
   );
 
   return {
@@ -107,8 +83,6 @@ const build = (): Service => {
     alert,
     server: createHttpServer(health, metrics),
     kafka,
-    keyStore,
-    jwsBreaker,
     secretStore,
     piiBreaker,
     ppaClient,
@@ -137,11 +111,7 @@ const connectKafka = async (service: Service): Promise<void> => {
         logger: service.logger,
         metrics: service.metrics,
         alert: service.alert,
-        keyStore: service.keyStore,
         secretStore: service.secretStore,
-        jwsRetry: service.config.jws,
-        jwsBreaker: service.jwsBreaker,
-        jwsValidationDisabled: service.config.jws.validationDisabled,
         piiRetry: service.config.pii,
         piiBreaker: service.piiBreaker,
         ppaClient: service.ppaClient,
@@ -157,11 +127,7 @@ const connectKafka = async (service: Service): Promise<void> => {
 
 /** Interval derives from the configured reprobe intervals so the watchdog's cadence matches its own staleness threshold. */
 const startParkWatchdogFor = (service: Service): void => {
-  const reprobeIntervalsMs = [
-    service.config.jws.reprobeIntervalMs,
-    service.config.pii.reprobeIntervalMs,
-    service.config.ppa.reprobeIntervalMs,
-  ];
+  const reprobeIntervalsMs = [service.config.pii.reprobeIntervalMs, service.config.ppa.reprobeIntervalMs];
   const intervalMs = Math.max(...reprobeIntervalsMs) * STALLED_AFTER_INTERVALS;
   service.parkWatchdog = startParkWatchdog(
     { registry: service.parkRegistry, alert: service.alert, metrics: service.metrics, logger: service.logger },
@@ -181,7 +147,6 @@ const shutdown = async (service: Service, signal: string): Promise<void> => {
   try {
     service.parkWatchdog?.stop();
     await service.kafka?.disconnect();
-    service.keyStore.close();
     await service.server.close();
   } catch (err) {
     service.logger.error('Error during shutdown', err, { serviceOperation: 'shutdown' });

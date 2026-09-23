@@ -15,7 +15,7 @@ const minimalEnabledKafka: Environment = {
 };
 
 /**
- * The six security-relevant values that carry no default (qa-review-findings.md
+ * The five security-relevant values that carry no default (qa-review-findings.md
  * F-03) - required in every test below that expects `loadConfiguration` to
  * resolve rather than reject, so each such test still isolates the one thing
  * it actually targets instead of failing on an unrelated missing variable.
@@ -25,7 +25,6 @@ const minimalSecurityConfig: Environment = {
   PPA_CLIENT_CERT_PATH: 'tools/ppa-stub/certs/client.crt',
   PPA_CLIENT_KEY_PATH: 'tools/ppa-stub/certs/client.key',
   PPA_CA_CERT_PATH: 'tools/ppa-stub/certs/ca.crt',
-  JWS_PUBLIC_KEY_DIR: 'tools/dfsp-keys/store',
   PII_SECRET_PATH: 'tools/pii-secret/generated/local.secret',
 };
 
@@ -89,7 +88,6 @@ describe('loadConfiguration', () => {
       const env: Environment = {
         PPA_BASE_URL: 'https://localhost:4443',
         PPA_MTLS_DISABLED: 'true',
-        JWS_PUBLIC_KEY_DIR: 'tools/dfsp-keys/store',
         PII_SECRET_PATH: 'tools/pii-secret/generated/local.secret',
       };
 
@@ -109,27 +107,6 @@ describe('loadConfiguration', () => {
         circuitBreakerThreshold: 5,
         reprobeIntervalMs: 10_000,
       });
-    });
-
-    it("defaults JWS's own numeric retry/breaker fields to mirror PII's, once the security-relevant fields (F-03) are supplied (qa-review-findings.md F-01)", () => {
-      expect(loadConfiguration(minimalSecurityConfig).jws).toEqual({
-        publicKeyDir: 'tools/dfsp-keys/store',
-        maxRetries: 3,
-        retryBaseMs: 1000,
-        circuitBreakerThreshold: 5,
-        reprobeIntervalMs: 10_000,
-        watchRetryIntervalMs: 10_000,
-        reloadDebounceMs: 250,
-        validationDisabled: false,
-      });
-    });
-
-    it('defaults JWS_VALIDATION_DISABLED to false (verification enabled) - the only safe default for a security-relevant setting', () => {
-      expect(loadConfiguration(minimalSecurityConfig).jws.validationDisabled).toBe(false);
-    });
-
-    it('honours an explicit JWS_VALIDATION_DISABLED=true', () => {
-      expect(loadConfiguration({ ...minimalSecurityConfig, JWS_VALIDATION_DISABLED: 'true' }).jws.validationDisabled).toBe(true);
     });
 
     it('reads from process.env when no environment is supplied', () => {
@@ -171,8 +148,8 @@ describe('loadConfiguration', () => {
         LOG_PRETTY: 'true',
         KAFKA_CLIENT_ID: 'mla-client',
         KAFKA_FROM_BEGINNING: 'true',
-        // Large enough to accommodate the PII/PPA and JWS/PPA retry-burst
-        // sums below (qa-review-findings.md F-07's cross-field invariant) -
+        // Large enough to accommodate the PII/PPA retry-burst
+        // sum below (qa-review-findings.md F-07's cross-field invariant) -
         // this test is about every field taking its supplied value, not
         // about the invariant itself, which has its own dedicated tests.
         KAFKA_SESSION_TIMEOUT_MS: '100000',
@@ -187,14 +164,6 @@ describe('loadConfiguration', () => {
         PPA_CLIENT_CERT_PATH: '/mnt/ppa-mtls/client.crt',
         PPA_CLIENT_KEY_PATH: '/mnt/ppa-mtls/client.key',
         PPA_CA_CERT_PATH: '/mnt/ppa-mtls/ca.crt',
-        JWS_PUBLIC_KEY_DIR: '/mnt/dfsp-keys',
-        JWS_MAX_RETRIES: '6',
-        JWS_RETRY_BASE_MS: '750',
-        JWS_CIRCUIT_BREAKER_THRESHOLD: '9',
-        JWS_REPROBE_INTERVAL_MS: '45000',
-        JWS_WATCH_RETRY_INTERVAL_MS: '20000',
-        JWS_RELOAD_DEBOUNCE_MS: '500',
-        JWS_VALIDATION_DISABLED: 'true',
         PII_SECRET_PATH: '/mnt/secrets/pii.key',
         PII_MAX_RETRIES: '4',
         PII_RETRY_BASE_MS: '500',
@@ -226,14 +195,6 @@ describe('loadConfiguration', () => {
       expect(config.ppa.clientCertPath).toBe('/mnt/ppa-mtls/client.crt');
       expect(config.ppa.clientKeyPath).toBe('/mnt/ppa-mtls/client.key');
       expect(config.ppa.caCertPath).toBe('/mnt/ppa-mtls/ca.crt');
-      expect(config.jws.publicKeyDir).toBe('/mnt/dfsp-keys');
-      expect(config.jws.maxRetries).toBe(6);
-      expect(config.jws.retryBaseMs).toBe(750);
-      expect(config.jws.circuitBreakerThreshold).toBe(9);
-      expect(config.jws.reprobeIntervalMs).toBe(45_000);
-      expect(config.jws.watchRetryIntervalMs).toBe(20_000);
-      expect(config.jws.reloadDebounceMs).toBe(500);
-      expect(config.jws.validationDisabled).toBe(true);
       expect(config.pii.secretPath).toBe('/mnt/secrets/pii.key');
       expect(config.pii.maxRetries).toBe(4);
       expect(config.pii.retryBaseMs).toBe(500);
@@ -263,19 +224,40 @@ describe('loadConfiguration', () => {
     });
   });
 
-  describe('required security-relevant configuration (qa-review-findings.md F-03)', () => {
-    it.each([
-      ['PPA_BASE_URL'],
-      ['PPA_CLIENT_CERT_PATH'],
-      ['PPA_CLIENT_KEY_PATH'],
-      ['PPA_CA_CERT_PATH'],
-      ['JWS_PUBLIC_KEY_DIR'],
-      ['PII_SECRET_PATH'],
-    ])("refuses to resolve when %s is missing, never falling back to this repo's own local-harness value", (name) => {
-      const env: Environment = { ...minimalSecurityConfig, [name]: undefined };
+  describe('variables from an older ConfigMap', () => {
+    // A new image must boot against a not-yet-pruned ConfigMap, including values that were once rejected.
+    it('ignores stale JWS_* variables entirely, even malformed ones', () => {
+      const stale: Environment = {
+        JWS_PUBLIC_KEY_DIR: '/nonexistent/dfsp-keys',
+        JWS_VALIDATION_DISABLED: 'maybe',
+        JWS_MAX_RETRIES: '-1',
+        JWS_RETRY_BASE_MS: '999999',
+        JWS_CIRCUIT_BREAKER_THRESHOLD: '0',
+        JWS_REPROBE_INTERVAL_MS: '0',
+        JWS_WATCH_RETRY_INTERVAL_MS: '0',
+        JWS_RELOAD_DEBOUNCE_MS: '0',
+      };
 
-      expect(() => loadConfiguration(env)).toThrow(`Required environment variable ${name} is not set`);
+      expect(loadConfiguration({ ...minimalSecurityConfig, ...stale })).toEqual(loadConfiguration(minimalSecurityConfig));
     });
+
+    it('exposes no configuration section beyond kafka, ppa, pii and alert', () => {
+      const config = loadConfiguration(minimalSecurityConfig);
+      const sections = Object.keys(config).filter((key) => typeof config[key as keyof typeof config] === 'object');
+
+      expect(sections.sort()).toEqual(['alert', 'kafka', 'pii', 'ppa']);
+    });
+  });
+
+  describe('required security-relevant configuration (qa-review-findings.md F-03)', () => {
+    it.each([['PPA_BASE_URL'], ['PPA_CLIENT_CERT_PATH'], ['PPA_CLIENT_KEY_PATH'], ['PPA_CA_CERT_PATH'], ['PII_SECRET_PATH']])(
+      "refuses to resolve when %s is missing, never falling back to this repo's own local-harness value",
+      (name) => {
+        const env: Environment = { ...minimalSecurityConfig, [name]: undefined };
+
+        expect(() => loadConfiguration(env)).toThrow(`Required environment variable ${name} is not set`);
+      },
+    );
 
     it('refuses to resolve from a completely empty environment', () => {
       expect(() => loadConfiguration({})).toThrow('Required environment variable PPA_BASE_URL is not set');
@@ -337,22 +319,16 @@ describe('loadConfiguration', () => {
       ['PPA_MAX_RETRIES', '11', 'between 0 and 10'],
       ['PPA_MAX_RETRIES', '3.5', 'an integer between 0 and 10'],
       ['PII_MAX_RETRIES', '-1', 'between 0 and 10'],
-      ['JWS_MAX_RETRIES', '-1', 'between 0 and 10'],
       ['PPA_RETRY_BASE_MS', '5', 'between 10 and 30000'],
       ['PPA_RETRY_BASE_MS', '30001', 'between 10 and 30000'],
       ['PII_RETRY_BASE_MS', '5', 'between 10 and 30000'],
-      ['JWS_RETRY_BASE_MS', '5', 'between 10 and 30000'],
       ['PPA_CIRCUIT_BREAKER_THRESHOLD', '0', 'between 1 and 1000'], // finding: "breaker trips on the first failure"
       ['PPA_CIRCUIT_BREAKER_THRESHOLD', '1001', 'between 1 and 1000'],
       ['PII_CIRCUIT_BREAKER_THRESHOLD', '0', 'between 1 and 1000'],
-      ['JWS_CIRCUIT_BREAKER_THRESHOLD', '0', 'between 1 and 1000'],
       ['PPA_REPROBE_INTERVAL_MS', '0', 'between 100 and 3600000'], // finding: "a tight loop of POSTs against PPA"
       ['PPA_REPROBE_INTERVAL_MS', '3600001', 'between 100 and 3600000'],
       ['PII_REPROBE_INTERVAL_MS', '0', 'between 100 and 3600000'],
-      ['JWS_REPROBE_INTERVAL_MS', '0', 'between 100 and 3600000'],
       ['KAFKA_LAG_POLL_INTERVAL_MS', '0', 'between 100 and 3600000'], // finding: "a tight loop against the broker admin API"
-      ['JWS_WATCH_RETRY_INTERVAL_MS', '0', 'between 100 and 3600000'], // added by F-01, not in the original F-07 table - same reasoning
-      ['JWS_RELOAD_DEBOUNCE_MS', '0', 'between 100 and 3600000'], // added by F-06, not in the original F-07 table - same reasoning
       ['PPA_TIMEOUT_MS', '50', 'between 100 and 60000'], // finding: "every delivery aborts immediately"
       ['PPA_TIMEOUT_MS', '60001', 'between 100 and 60000'],
       ['ALERT_WEBHOOK_TIMEOUT_MS', '-5', 'between 100 and 30000'], // finding's own example
@@ -384,7 +360,6 @@ describe('loadConfiguration', () => {
         KAFKA_SESSION_TIMEOUT_MS: '6000',
         PPA_MAX_RETRIES: '0',
         PII_MAX_RETRIES: '0',
-        JWS_MAX_RETRIES: '0',
       };
       expect(() => loadConfiguration(env)).not.toThrow();
     });
@@ -401,16 +376,6 @@ describe('loadConfiguration', () => {
 
       expect(() => loadConfiguration(env)).toThrow(/PII_\* and PPA_\* retry settings can block eachMessage for up to 77000ms/);
       expect(() => loadConfiguration(env)).toThrow('KAFKA_SESSION_TIMEOUT_MS (30000ms)');
-    });
-
-    it('refuses to resolve when the JWS + PPA worst-case burst exceeds the session timeout', () => {
-      const env: Environment = {
-        ...minimalSecurityConfig,
-        JWS_MAX_RETRIES: '5',
-        JWS_RETRY_BASE_MS: '2000', // burst ceiling: 62000ms, same shape as the PII case above.
-      };
-
-      expect(() => loadConfiguration(env)).toThrow(/JWS_\* and PPA_\* retry settings can block eachMessage for up to 77000ms/);
     });
 
     it('resolves once KAFKA_SESSION_TIMEOUT_MS is raised to cover the same burst that was just rejected', () => {

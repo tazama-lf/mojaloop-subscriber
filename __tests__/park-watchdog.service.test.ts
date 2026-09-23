@@ -7,24 +7,19 @@ import type { Metrics } from '../src/interfaces/metrics.interface';
 
 const buildLogger = (): jest.Mocked<Logger> => ({ log: jest.fn(), warn: jest.fn(), debug: jest.fn(), error: jest.fn() });
 const buildAlert = (): jest.Mocked<Alert> => ({
-  raiseSecurityAlert: jest.fn(),
   raiseRejectionAlert: jest.fn(),
   raiseRetryExhaustionAlert: jest.fn(),
   raiseBreakerTripAlert: jest.fn(),
   raiseTokenizationFailureAlert: jest.fn(),
-  raiseKeyStoreUnavailableAlert: jest.fn(),
   raiseParkStalledAlert: jest.fn(),
 });
 const buildMetrics = (): jest.Mocked<Metrics> => ({
   incrementSkip: jest.fn(),
   incrementRejection: jest.fn(),
   incrementTokenizationFailure: jest.fn(),
-  incrementKeyStoreUnavailable: jest.fn(),
   incrementForwarded: jest.fn(),
   incrementDeliveryOutcome: jest.fn(),
   setPiiBreakerState: jest.fn(),
-  setJwsBreakerState: jest.fn(),
-  setJwsValidationBypassed: jest.fn(),
   setPpaMtlsBypassed: jest.fn(),
   setPpaBreakerState: jest.fn(),
   setPartitionPaused: jest.fn(),
@@ -58,7 +53,7 @@ describe('checkParks (qa-review-findings.md F-10)', () => {
 
   it('records a growing park age and raises no alert for a park whose tick is recent', () => {
     const registry = new ParkRegistry();
-    registry.register(2, { kind: 'jws', correlationId: 'corr-1', reprobeIntervalMs: 20_000, retrigger: jest.fn() });
+    registry.register(2, { kind: 'pii', correlationId: 'corr-1', reprobeIntervalMs: 20_000, retrigger: jest.fn() });
     jest.advanceTimersByTime(5000);
     const alert = buildAlert();
     const metrics = buildMetrics();
@@ -90,7 +85,7 @@ describe('checkParks (qa-review-findings.md F-10)', () => {
 
   it('does not raise while exactly at the threshold - only once it is exceeded', () => {
     const registry = new ParkRegistry();
-    registry.register(2, { kind: 'jws', correlationId: 'corr-1', reprobeIntervalMs: 20, retrigger: jest.fn() });
+    registry.register(2, { kind: 'pii', correlationId: 'corr-1', reprobeIntervalMs: 20, retrigger: jest.fn() });
     jest.advanceTimersByTime(20 * STALLED_AFTER_INTERVALS);
     const alert = buildAlert();
 
@@ -115,7 +110,7 @@ describe('checkParks (qa-review-findings.md F-10)', () => {
 
   it('checks every parked partition independently', () => {
     const registry = new ParkRegistry();
-    registry.register(2, { kind: 'jws', correlationId: 'corr-1', reprobeIntervalMs: 20, retrigger: jest.fn() });
+    registry.register(2, { kind: 'pii', correlationId: 'corr-1', reprobeIntervalMs: 20, retrigger: jest.fn() });
     registry.register(5, { kind: 'ppa', correlationId: 'corr-2', reprobeIntervalMs: 20, retrigger: jest.fn() });
     jest.advanceTimersByTime(20 * STALLED_AFTER_INTERVALS + 1);
     const alert = buildAlert();
@@ -140,7 +135,7 @@ describe('startParkWatchdog', () => {
 
   it('runs checkParks on the given interval until stopped', () => {
     const registry = new ParkRegistry();
-    registry.register(2, { kind: 'jws', correlationId: 'corr-1', reprobeIntervalMs: 20, retrigger: jest.fn() });
+    registry.register(2, { kind: 'pii', correlationId: 'corr-1', reprobeIntervalMs: 20, retrigger: jest.fn() });
     const alert = buildAlert();
     const watchdog = startParkWatchdog({ registry, alert, metrics: buildMetrics(), logger: buildLogger() }, 100);
 

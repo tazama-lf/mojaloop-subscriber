@@ -6,9 +6,6 @@ export type KafkaReadiness = 'DISABLED' | 'UP' | 'DOWN';
 /** No `DISABLED` counterpart, unlike `KafkaReadiness` - a secret either loaded or it did not. */
 export type PiiSecretReadiness = 'UP' | 'DOWN';
 
-/** No `DISABLED` counterpart either - the DFSP public-key store has no opt-out to mirror `KAFKA_ENABLED=false`. */
-export type JwsKeyStoreReadiness = 'UP' | 'DOWN';
-
 export type HealthStatus = 'UP' | 'DOWN';
 
 export interface LivenessReport {
@@ -22,8 +19,6 @@ export interface ReadinessReport {
   kafka: KafkaReadiness;
   /** If the secret didn't load, the service does not report ready. */
   piiSecret: PiiSecretReadiness;
-  /** If the DFSP public-key store failed to load, the service does not report ready - same rule as `piiSecret` above. */
-  jwsKeyStore: JwsKeyStoreReadiness;
 }
 
 /** What the HTTP adapter is handed at the composition root, so `clients/` never imports `services/`. */

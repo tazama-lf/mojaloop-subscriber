@@ -6,12 +6,7 @@ import path from 'node:path';
 import { FilePiiSecretClient } from '../src/clients/pii-secret.client';
 import type { Logger } from '../src/interfaces/logger.interface';
 
-/**
- * Tested against a real temporary file, not a fake filesystem - the same
- * posture `public-key-store.client.test.ts` takes for the sibling class this
- * one deliberately does not fully mirror (no watch - see the class's own
- * comment on why).
- */
+/** Tested against a real temporary file, not a fake filesystem. */
 
 const buildLogger = (): jest.Mocked<Logger> => ({ log: jest.fn(), warn: jest.fn(), debug: jest.fn(), error: jest.fn() });
 
@@ -61,7 +56,7 @@ describe('FilePiiSecretClient (US-PII-02: "loaded once, when the service starts"
     }
   });
 
-  it('does not watch the file for changes - a secret written after construction is not picked up (deliberately, unlike the public-key store)', () => {
+  it('does not watch the file for changes - a secret written after construction is not picked up (deliberately - restart to change)', () => {
     const secretPath = path.join(dir, 'secret');
     const client = new FilePiiSecretClient(secretPath, buildLogger());
     expect(client.getSecret()).toEqual({ outcome: 'unavailable', reason: expect.any(String) });

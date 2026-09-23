@@ -8,20 +8,14 @@ export interface Metrics {
   incrementRejection: (reason: string) => void;
   /** One occurrence per `pii-secret-unavailable` result - a count of attempts, not only terminal failures. */
   incrementTokenizationFailure: () => void;
-  /** One occurrence per `key-source-unavailable` result - a count of attempts, not only terminal failures. */
-  incrementKeyStoreUnavailable: () => void;
   /** A schema-valid envelope actually forwarded to PPA and durably delivered (HTTP 200) - the pipeline's own throughput signal. */
   incrementForwarded: (eventType: string) => void;
   /** Every `PpaClient.deliver` call's own outcome - one increment per HTTP round trip, including retries, not one per record. */
   incrementDeliveryOutcome: (outcome: string) => void;
   /** The PII secret's own process-wide breaker - one gauge, no labels, `true` while tripped. */
   setPiiBreakerState: (open: boolean) => void;
-  /** Whether JWS_VALIDATION_DISABLED is active - set once at boot from config, so a scraped 1 is visible in an environment that should never run with signature verification bypassed. */
-  setJwsValidationBypassed: (bypassed: boolean) => void;
-  /** Whether PPA_MTLS_DISABLED is active - set once at boot from config, same shape as setJwsValidationBypassed, a genuinely independent bypass (delivery, not signature verification). */
+  /** Whether PPA_MTLS_DISABLED is active - set once at boot from config, so a scraped 1 is visible in an environment that should never run with delivery mTLS bypassed. */
   setPpaMtlsBypassed: (bypassed: boolean) => void;
-  /** The DFSP public-key store's own process-wide breaker - same shape as `setPiiBreakerState`, a genuinely independent domain. */
-  setJwsBreakerState: (open: boolean) => void;
   /** PPA's own per-partition breaker - one series per partition, not a single flattened boolean. */
   setPpaBreakerState: (partition: number, open: boolean) => void;
   /** Current pause state of one partition. */

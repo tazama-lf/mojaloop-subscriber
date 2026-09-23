@@ -18,10 +18,10 @@ describe('ParkRegistry', () => {
     const registry = new ParkRegistry();
     const now = Date.now();
 
-    registry.register(2, { kind: 'jws', correlationId: 'corr-1', reprobeIntervalMs: 20, retrigger: jest.fn() });
+    registry.register(2, { kind: 'pii', correlationId: 'corr-1', reprobeIntervalMs: 20, retrigger: jest.fn() });
 
     const [entry] = registry.snapshot();
-    expect(entry).toMatchObject({ partition: 2, kind: 'jws', correlationId: 'corr-1', reprobeIntervalMs: 20 });
+    expect(entry).toMatchObject({ partition: 2, kind: 'pii', correlationId: 'corr-1', reprobeIntervalMs: 20 });
     expect(entry.parkedAt).toBeGreaterThanOrEqual(now);
     expect(entry.lastTickAt).toBe(entry.parkedAt);
   });
@@ -29,7 +29,7 @@ describe('ParkRegistry', () => {
   it('tickStart advances lastTickAt but leaves parkedAt unchanged', () => {
     jest.useFakeTimers();
     const registry = new ParkRegistry();
-    registry.register(2, { kind: 'jws', correlationId: 'corr-1', reprobeIntervalMs: 20, retrigger: jest.fn() });
+    registry.register(2, { kind: 'pii', correlationId: 'corr-1', reprobeIntervalMs: 20, retrigger: jest.fn() });
     const [{ parkedAt }] = registry.snapshot();
 
     jest.advanceTimersByTime(50);
@@ -51,7 +51,7 @@ describe('ParkRegistry', () => {
 
   it('deregister removes the entry', () => {
     const registry = new ParkRegistry();
-    registry.register(2, { kind: 'jws', correlationId: 'corr-1', reprobeIntervalMs: 20, retrigger: jest.fn() });
+    registry.register(2, { kind: 'pii', correlationId: 'corr-1', reprobeIntervalMs: 20, retrigger: jest.fn() });
 
     registry.deregister(2);
 
@@ -67,7 +67,7 @@ describe('ParkRegistry', () => {
 
   it('registering a new kind on an already-parked partition is a hand-off - the old entry is replaced, not duplicated', () => {
     const registry = new ParkRegistry();
-    registry.register(2, { kind: 'jws', correlationId: 'corr-1', reprobeIntervalMs: 20, retrigger: jest.fn() });
+    registry.register(2, { kind: 'pii', correlationId: 'corr-1', reprobeIntervalMs: 20, retrigger: jest.fn() });
 
     registry.register(2, { kind: 'ppa', correlationId: 'corr-1', reprobeIntervalMs: 30, retrigger: jest.fn() });
 
@@ -79,7 +79,7 @@ describe('ParkRegistry', () => {
   it('retrigger invokes the registered callback for a parked, non-ticking partition', () => {
     const registry = new ParkRegistry();
     const retrigger = jest.fn();
-    registry.register(2, { kind: 'jws', correlationId: 'corr-1', reprobeIntervalMs: 20, retrigger });
+    registry.register(2, { kind: 'pii', correlationId: 'corr-1', reprobeIntervalMs: 20, retrigger });
 
     registry.retrigger(2);
 
@@ -96,7 +96,7 @@ describe('ParkRegistry', () => {
   it('retrigger does nothing while a tick is in flight - never piles a second attempt on top of one that has not finished (qa-review-findings.md F-10)', () => {
     const registry = new ParkRegistry();
     const retrigger = jest.fn();
-    registry.register(2, { kind: 'jws', correlationId: 'corr-1', reprobeIntervalMs: 20, retrigger });
+    registry.register(2, { kind: 'pii', correlationId: 'corr-1', reprobeIntervalMs: 20, retrigger });
 
     registry.tickStart(2);
     registry.retrigger(2);
@@ -109,7 +109,7 @@ describe('ParkRegistry', () => {
 
   it('snapshot is a read-only copy - mutating the returned array does not affect the registry', () => {
     const registry = new ParkRegistry();
-    registry.register(2, { kind: 'jws', correlationId: 'corr-1', reprobeIntervalMs: 20, retrigger: jest.fn() });
+    registry.register(2, { kind: 'pii', correlationId: 'corr-1', reprobeIntervalMs: 20, retrigger: jest.fn() });
 
     const first = registry.snapshot();
     first.pop();

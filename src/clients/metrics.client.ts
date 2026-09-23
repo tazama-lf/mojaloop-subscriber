@@ -14,12 +14,9 @@ export class PromClientMetrics implements Metrics {
   private readonly skipped: Counter<'reason'>;
   private readonly rejected: Counter<'reason'>;
   private readonly tokenizationFailures: Counter;
-  private readonly keyStoreUnavailable: Counter;
   private readonly forwarded: Counter<'event_type'>;
   private readonly deliveryOutcomes: Counter<'outcome'>;
   private readonly piiBreakerState: Gauge;
-  private readonly jwsBreakerState: Gauge;
-  private readonly jwsValidationBypassed: Gauge;
   private readonly ppaMtlsBypassed: Gauge;
   private readonly ppaBreakerState: Gauge<'partition'>;
   private readonly partitionPaused: Gauge<'partition'>;
@@ -43,18 +40,13 @@ export class PromClientMetrics implements Metrics {
     });
     this.rejected = new Counter({
       name: `${METRIC_PREFIX}rejected_total`,
-      help: 'Records permanently rejected (missing/invalid signature, incomplete/invalid envelope, PPA client-error) - alerted. A key-source outage is transient, not counted here (qa-review-findings.md F-01) - see mla_keystore_unavailable_total.',
+      help: 'Records permanently rejected (incomplete/invalid envelope, PPA client-error) - alerted.',
       labelNames: ['reason'],
       registers: [this.registry],
     });
     this.tokenizationFailures = new Counter({
       name: `${METRIC_PREFIX}tokenization_failures_total`,
       help: 'Occurrences of a pii-secret-unavailable result - one per attempt, including retries, not only terminal failures.',
-      registers: [this.registry],
-    });
-    this.keyStoreUnavailable = new Counter({
-      name: `${METRIC_PREFIX}keystore_unavailable_total`,
-      help: 'Occurrences of a key-source-unavailable result - one per attempt, including retries, not only terminal failures (qa-review-findings.md F-01).',
       registers: [this.registry],
     });
     this.forwarded = new Counter({
@@ -72,16 +64,6 @@ export class PromClientMetrics implements Metrics {
     this.piiBreakerState = new Gauge({
       name: `${METRIC_PREFIX}pii_breaker_state`,
       help: 'The PII secret process-wide circuit breaker: 1 while tripped, 0 otherwise. No labels - deliberately one series, unlike the per-partition PPA breaker below (see circuit-breaker.service.ts).',
-      registers: [this.registry],
-    });
-    this.jwsBreakerState = new Gauge({
-      name: `${METRIC_PREFIX}jws_breaker_state`,
-      help: 'The DFSP public-key store process-wide circuit breaker: 1 while tripped, 0 otherwise (qa-review-findings.md F-01) - same shape as mla_pii_breaker_state, a genuinely independent domain.',
-      registers: [this.registry],
-    });
-    this.jwsValidationBypassed = new Gauge({
-      name: `${METRIC_PREFIX}jws_validation_bypassed`,
-      help: 'Whether JWS signature verification is disabled by JWS_VALIDATION_DISABLED: 1 while bypassed, 0 (the required default) otherwise. Set once at boot - a scoped, reversible testing-only escape hatch, never production-safe.',
       registers: [this.registry],
     });
     this.ppaMtlsBypassed = new Gauge({
@@ -103,7 +85,7 @@ export class PromClientMetrics implements Metrics {
     });
     this.parkAgeSeconds = new Gauge({
       name: `${METRIC_PREFIX}park_age_seconds`,
-      help: 'How long a partition has been parked (offset withheld, pending JWS/PII/PPA recovery), in seconds - removed once it resumes (qa-review-findings.md F-10).',
+      help: 'How long a partition has been parked (offset withheld, pending PII/PPA recovery), in seconds - removed once it resumes (qa-review-findings.md F-10).',
       labelNames: ['partition'],
       registers: [this.registry],
     });
@@ -139,10 +121,6 @@ export class PromClientMetrics implements Metrics {
     this.tokenizationFailures.inc();
   }
 
-  incrementKeyStoreUnavailable(): void {
-    this.keyStoreUnavailable.inc();
-  }
-
   incrementForwarded(eventType: string): void {
     this.forwarded.inc({ event_type: eventType });
   }
@@ -153,14 +131,6 @@ export class PromClientMetrics implements Metrics {
 
   setPiiBreakerState(open: boolean): void {
     this.piiBreakerState.set(open ? 1 : 0);
-  }
-
-  setJwsBreakerState(open: boolean): void {
-    this.jwsBreakerState.set(open ? 1 : 0);
-  }
-
-  setJwsValidationBypassed(bypassed: boolean): void {
-    this.jwsValidationBypassed.set(bypassed ? 1 : 0);
   }
 
   setPpaMtlsBypassed(bypassed: boolean): void {

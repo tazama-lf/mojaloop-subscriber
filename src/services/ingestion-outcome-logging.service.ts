@@ -50,25 +50,12 @@ const logIngestionSkip = (outcome: SkippedOutcome, at: string, correlationId: st
   }
 };
 
-/**
- * `pii-secret-unavailable`/`key-source-unavailable` have no case here - `createIngestionHandler`'s
- * retry/park/breaker path always intercepts both before an outcome reaches this dispatcher.
- */
+/** `pii-secret-unavailable` has no case here - `createIngestionHandler`'s retry/park/breaker path always intercepts it before an outcome reaches this dispatcher. */
 const logEnvelopeSkip = (outcome: SkippedOutcome, at: string, correlationId: string, deps: LogDeps): void => {
-  const { logger, metrics, alert } = deps;
+  const { logger, metrics } = deps;
   metrics.incrementRejection(outcome.reason);
   const base: LogContext = { correlationId, eventType: outcome.eventType, serviceOperation: 'ingestion.envelope' };
-  const jwsContext = { ...base, serviceOperation: 'ingestion.jws' };
   switch (outcome.reason) {
-    // `SECURITY` prefix marks the log line so it's greppable/routable distinctly from an ordinary error.
-    case 'missing-signature':
-      logger.error(`SECURITY: missing FSPIOP-Signature at ${at}`, undefined, jwsContext);
-      alert.raiseSecurityAlert(`SECURITY: missing FSPIOP-Signature at ${at}`, jwsContext);
-      return;
-    case 'invalid-signature':
-      logger.error(`SECURITY: invalid FSPIOP-Signature at ${at}: ${outcome.detail}`, undefined, jwsContext);
-      alert.raiseSecurityAlert(`SECURITY: invalid FSPIOP-Signature at ${at}: ${outcome.detail}`, jwsContext);
-      return;
     case 'incomplete-envelope':
       logger.error(`Incomplete envelope at ${at}: ${outcome.detail}`, undefined, base);
       return;

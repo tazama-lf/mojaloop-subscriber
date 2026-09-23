@@ -17,15 +17,6 @@ const DEFAULT_PII_MAX_RETRIES = 3;
 const DEFAULT_PII_RETRY_BASE_MS = 1000;
 const DEFAULT_PII_CIRCUIT_BREAKER_THRESHOLD = 5;
 const DEFAULT_PII_REPROBE_INTERVAL_MS = 10_000;
-/** Mirrors the PII defaults above - the key store is a second, independent local-dependency-outage domain (qa-review-findings.md F-01). */
-const DEFAULT_JWS_MAX_RETRIES = 3;
-const DEFAULT_JWS_RETRY_BASE_MS = 1000;
-const DEFAULT_JWS_CIRCUIT_BREAKER_THRESHOLD = 5;
-const DEFAULT_JWS_REPROBE_INTERVAL_MS = 10_000;
-/** Same cadence as `DEFAULT_JWS_REPROBE_INTERVAL_MS` - no reason for these two independent retries to run at different speeds by default. */
-const DEFAULT_JWS_WATCH_RETRY_INTERVAL_MS = 10_000;
-/** Long enough to coalesce a realistic multi-file key rotation's filesystem events into one reload; short enough that a genuinely new key is still picked up promptly (qa-review-findings.md F-06). */
-const DEFAULT_JWS_RELOAD_DEBOUNCE_MS = 250;
 /** Frequent enough for a useful lag signal, infrequent enough not to hammer the broker's admin API. */
 const DEFAULT_KAFKA_LAG_POLL_INTERVAL_MS = 10_000;
 /** kafkajs's own default, made explicit rather than left implicit (qa-review-findings.md F-07) - `loadConfiguration` validates the retry settings above against this value. */
@@ -49,7 +40,7 @@ const RETRY_COUNT_BOUNDS: NumberBounds = { min: 0, max: 10, integer: true };
 const RETRY_BASE_MS_BOUNDS: NumberBounds = { min: 10, max: 30_000, integer: true };
 /** Consecutive failures before a breaker trips. 0 would trip on the first failure, making the "retry before parking" stage unreachable; above 1000 a breaker effectively never trips. */
 const CIRCUIT_BREAKER_THRESHOLD_BOUNDS: NumberBounds = { min: 1, max: 1_000, integer: true };
-/** Any interval that re-arms itself on a timer (a reprobe tick, a lag poll, a debounce, a watch-retry) - 0 or near-0 is a tight loop against a live dependency; above an hour the setting stops doing anything a human chose it to. */
+/** Any interval that re-arms itself on a timer (a reprobe tick, a lag poll) - 0 or near-0 is a tight loop against a live dependency; above an hour the setting stops doing anything a human chose it to. */
 const INTERVAL_MS_BOUNDS: NumberBounds = { min: 100, max: 3_600_000, integer: true };
 /** Below 100ms nothing completes a real TLS handshake; above 60s the burst-ceiling arithmetic in `assertRetryBurstsFitSessionTimeout` stops being a sane thing to ask a consumer to block on. */
 const PPA_TIMEOUT_MS_BOUNDS: NumberBounds = { min: 100, max: 60_000, integer: true };
@@ -185,23 +176,6 @@ const loadPpa = (env: Environment): Configuration['ppa'] => {
   };
 };
 
-/** `publicKeyDir` has no default - a missing value must not silently fall back to this repo's own local-harness key directory. */
-const loadJws = (env: Environment): Configuration['jws'] => ({
-  publicKeyDir: readRequiredString(env, 'JWS_PUBLIC_KEY_DIR'),
-  validationDisabled: readBoolean(env, 'JWS_VALIDATION_DISABLED', false),
-  maxRetries: readNumber(env, 'JWS_MAX_RETRIES', DEFAULT_JWS_MAX_RETRIES, RETRY_COUNT_BOUNDS),
-  retryBaseMs: readNumber(env, 'JWS_RETRY_BASE_MS', DEFAULT_JWS_RETRY_BASE_MS, RETRY_BASE_MS_BOUNDS),
-  circuitBreakerThreshold: readNumber(
-    env,
-    'JWS_CIRCUIT_BREAKER_THRESHOLD',
-    DEFAULT_JWS_CIRCUIT_BREAKER_THRESHOLD,
-    CIRCUIT_BREAKER_THRESHOLD_BOUNDS,
-  ),
-  reprobeIntervalMs: readNumber(env, 'JWS_REPROBE_INTERVAL_MS', DEFAULT_JWS_REPROBE_INTERVAL_MS, INTERVAL_MS_BOUNDS),
-  watchRetryIntervalMs: readNumber(env, 'JWS_WATCH_RETRY_INTERVAL_MS', DEFAULT_JWS_WATCH_RETRY_INTERVAL_MS, INTERVAL_MS_BOUNDS),
-  reloadDebounceMs: readNumber(env, 'JWS_RELOAD_DEBOUNCE_MS', DEFAULT_JWS_RELOAD_DEBOUNCE_MS, INTERVAL_MS_BOUNDS),
-});
-
 /** No default (qa-review-findings.md F-03) - a missing value must not silently fall back to this repo's own local-harness secret. */
 const loadPii = (env: Environment): Configuration['pii'] => ({
   secretPath: readRequiredString(env, 'PII_SECRET_PATH'),
@@ -229,11 +203,10 @@ const computeLocalDependencyBurstMaxMs = (retry: Pick<Configuration['pii'], 'max
 const computePpaBurstMaxMs = (ppa: Pick<Configuration['ppa'], 'maxRetries' | 'retryBaseMs' | 'timeoutMs'>): number =>
   ppa.retryBaseMs * (RETRY_EXPONENT_BASE ** ppa.maxRetries - 1) + (ppa.maxRetries + 1) * ppa.timeoutMs;
 
-/** Refuses to start when a combined PII/JWS + PPA burst could exceed `sessionTimeoutMs`, turning a silent runtime eviction into a boot-time config error. */
+/** Refuses to start when a combined PII + PPA burst could exceed `sessionTimeoutMs`, turning a silent runtime eviction into a boot-time config error. */
 const assertRetryBurstsFitSessionTimeout = (config: Configuration): void => {
   const ppaBurstMaxMs = computePpaBurstMaxMs(config.ppa);
   const piiBurstMaxMs = computeLocalDependencyBurstMaxMs(config.pii);
-  const jwsBurstMaxMs = computeLocalDependencyBurstMaxMs(config.jws);
   const sessionTimeoutMs = config.kafka.sessionTimeoutMs;
 
   if (piiBurstMaxMs + ppaBurstMaxMs > sessionTimeoutMs) {
@@ -242,14 +215,6 @@ const assertRetryBurstsFitSessionTimeout = (config: Configuration): void => {
         `(PII burst ${String(piiBurstMaxMs)}ms + PPA burst ${String(ppaBurstMaxMs)}ms), which exceeds ` +
         `KAFKA_SESSION_TIMEOUT_MS (${String(sessionTimeoutMs)}ms) - the broker would evict this consumer mid-burst. ` +
         'Lower PII_MAX_RETRIES/PII_RETRY_BASE_MS/PPA_MAX_RETRIES/PPA_RETRY_BASE_MS/PPA_TIMEOUT_MS or raise KAFKA_SESSION_TIMEOUT_MS.',
-    );
-  }
-  if (jwsBurstMaxMs + ppaBurstMaxMs > sessionTimeoutMs) {
-    throw new Error(
-      `JWS_* and PPA_* retry settings can block eachMessage for up to ${String(jwsBurstMaxMs + ppaBurstMaxMs)}ms ` +
-        `(JWS burst ${String(jwsBurstMaxMs)}ms + PPA burst ${String(ppaBurstMaxMs)}ms), which exceeds ` +
-        `KAFKA_SESSION_TIMEOUT_MS (${String(sessionTimeoutMs)}ms) - the broker would evict this consumer mid-burst. ` +
-        'Lower JWS_MAX_RETRIES/JWS_RETRY_BASE_MS/PPA_MAX_RETRIES/PPA_RETRY_BASE_MS/PPA_TIMEOUT_MS or raise KAFKA_SESSION_TIMEOUT_MS.',
     );
   }
 };
@@ -264,7 +229,6 @@ export const loadConfiguration = (env: Environment = process.env): Configuration
     logPretty: readBoolean(env, 'LOG_PRETTY', false),
     kafka: loadKafka(env),
     ppa: loadPpa(env),
-    jws: loadJws(env),
     pii: loadPii(env),
     alert: loadAlert(env),
   };

@@ -17,7 +17,6 @@ import type { Alert } from '../interfaces/alert.interface';
 import type { Configuration } from '../interfaces/config.interface';
 import type { EventEnvelope } from '../interfaces/event-envelope.interface';
 import type { ConsumedMessage, KafkaConnection, MessageHandler } from '../interfaces/kafka.interface';
-import type { PublicKeyStore } from '../interfaces/jws.interface';
 import type { Logger, LogContext } from '../interfaces/logger.interface';
 import type { Metrics } from '../interfaces/metrics.interface';
 import type { PiiSecretStore } from '../interfaces/pii.interface';
@@ -29,13 +28,7 @@ export interface IngestionHandlerDeps {
   readonly logger: Logger;
   readonly metrics: Metrics;
   readonly alert: Alert;
-  readonly keyStore: PublicKeyStore;
   readonly secretStore: PiiSecretStore;
-  /** The DFSP public-key store's own retry/breaker config, independent of `piiRetry` even though the shipped defaults mirror it. */
-  readonly jwsRetry: Pick<Configuration['jws'], 'maxRetries' | 'retryBaseMs' | 'circuitBreakerThreshold' | 'reprobeIntervalMs'>;
-  readonly jwsBreaker: CircuitBreaker;
-  /** Testing-only bypass (JWS_VALIDATION_DISABLED), threaded straight to `buildEnvelopeFromKafkaValue`. */
-  readonly jwsValidationDisabled: boolean;
   readonly piiRetry: Pick<Configuration['pii'], 'maxRetries' | 'retryBaseMs' | 'circuitBreakerThreshold' | 'reprobeIntervalMs'>;
   readonly piiBreaker: CircuitBreaker;
   readonly ppaClient: PpaClient;
@@ -58,29 +51,13 @@ interface RecordContext {
 
 /**
  * Offset is advanced unconditionally except for a still-transient PPA delivery (parked, handed to
- * `parkAndReprobePpa`) or a JWS/PII local-dependency outage (parked, handed to
+ * `parkAndReprobePpa`) or a PII secret outage (parked, handed to
  * `parkAndReprobeTransient`) - both paths retry in place first, then park rather than discard.
  */
 export const createIngestionHandler =
   (deps: IngestionHandlerDeps): MessageHandler =>
   async (message: ConsumedMessage): Promise<void> => {
-    const {
-      kafka,
-      logger,
-      metrics,
-      alert,
-      keyStore,
-      secretStore,
-      jwsRetry,
-      jwsBreaker,
-      jwsValidationDisabled,
-      piiRetry,
-      piiBreaker,
-      ppaClient,
-      ppaRetry,
-      ppaBreaker,
-      parkRegistry,
-    } = deps;
+    const { kafka, logger, metrics, alert, secretStore, piiRetry, piiBreaker, ppaClient, ppaRetry, ppaBreaker, parkRegistry } = deps;
     // Hoisted above the `try` so the `catch` below can still attach it to
     // the one log line an unhandled exception produces.
     let correlationId: string | undefined;
@@ -97,24 +74,11 @@ export const createIngestionHandler =
       // can be invoked again later (`runTransientRetryBurst`, `parkAndReprobeTransient`).
       const attempt = (): EnvelopePipelineOutcome =>
         buildEnvelopeFromKafkaValue(message.value, {
-          keyStore,
           secretStore,
           correlationId: correlationId!,
           timestamp,
-          jwsValidationDisabled,
         });
 
-      const jwsDomain: TransientDependencyDomain = {
-        reason: 'key-source-unavailable',
-        kind: 'jws',
-        label: 'DFSP public-key store',
-        serviceOperation: 'ingestion.jws',
-        breaker: jwsBreaker,
-        retry: jwsRetry,
-        setBreakerState: (open) => {
-          metrics.setJwsBreakerState(open);
-        },
-      };
       const piiDomain: TransientDependencyDomain = {
         reason: 'pii-secret-unavailable',
         kind: 'pii',
@@ -126,19 +90,11 @@ export const createIngestionHandler =
           metrics.setPiiBreakerState(open);
         },
       };
-      // Checked in this order because it is the pipeline's own order (verifyJws precedes tokenizeBody).
-      const domains: readonly TransientDependencyDomain[] = [jwsDomain, piiDomain];
+      const domains: readonly TransientDependencyDomain[] = [piiDomain];
 
       const attemptAndRecord = (): EnvelopePipelineOutcome => {
         const outcome = attempt();
-        if (isDomainUnavailable(outcome, jwsDomain.reason)) {
-          metrics.incrementKeyStoreUnavailable();
-          alert.raiseKeyStoreUnavailableAlert(`DFSP public-key store unavailable at ${at}`, {
-            correlationId: correlationId!,
-            eventType: outcome.eventType,
-            serviceOperation: jwsDomain.serviceOperation,
-          });
-        } else if (isDomainUnavailable(outcome, piiDomain.reason)) {
+        if (isDomainUnavailable(outcome, piiDomain.reason)) {
           metrics.incrementTokenizationFailure();
           alert.raiseTokenizationFailureAlert(`PII tokenization failed at ${at}`, {
             correlationId: correlationId!,
@@ -248,18 +204,14 @@ const resolveOutcome = async (
 
 type SkippedOutcome = Extract<EnvelopePipelineOutcome, { outcome: 'skipped' }>;
 
-/**
- * The PII secret and the DFSP public-key store are the same failure shape - a single local
- * dependency that can be temporarily unavailable independently of the event being processed.
- * Bundled once here rather than duplicating the retry/park machinery a second time.
- */
+/** A single local dependency that can be temporarily unavailable independently of the event being processed - today, the PII secret. */
 interface TransientDependencyDomain {
-  readonly reason: 'key-source-unavailable' | 'pii-secret-unavailable';
+  readonly reason: 'pii-secret-unavailable';
   /** `park-registry.service.ts`'s own label for this domain. */
-  readonly kind: Extract<ParkKind, 'jws' | 'pii'>;
-  /** For log lines and alert messages - "DFSP public-key store" / "PII secret store". */
+  readonly kind: Extract<ParkKind, 'pii'>;
+  /** For log lines and alert messages - "PII secret store". */
   readonly label: string;
-  readonly serviceOperation: 'ingestion.jws' | 'ingestion.pii';
+  readonly serviceOperation: 'ingestion.pii';
   readonly breaker: CircuitBreaker;
   readonly retry: { readonly maxRetries: number; readonly retryBaseMs: number; readonly reprobeIntervalMs: number };
   readonly setBreakerState: (open: boolean) => void;
@@ -313,11 +265,7 @@ interface TransientResolutionContext {
   readonly parkRegistry: ParkRegistry;
 }
 
-/**
- * Shared by the main handler and every domain's own reprobe, so recovering from one domain's
- * outage can never silently mis-hand a record still stuck on the other's - without this re-check
- * a JWS park recovering into a fresh PII outage would fall through to `resolveOutcome` unchecked.
- */
+/** Shared by the main handler and every domain's own reprobe, so a recovered record always goes through the same PPA delivery path as a fresh one. */
 const resolveTransient = async (
   initialOutcome: EnvelopePipelineOutcome,
   domains: readonly TransientDependencyDomain[],
@@ -401,7 +349,7 @@ const runPpaRetryBurst = async (
 
 interface TransientParkParams {
   readonly domain: TransientDependencyDomain;
-  /** The full domain list - a recovering reprobe re-checks the outcome against all of them via `resolveTransient`, not just its own, since a different domain's outage can surface on the very same record. */
+  /** The full domain list - a recovering reprobe re-checks the outcome via `resolveTransient` rather than assuming the record is now clear. */
   readonly domains: readonly TransientDependencyDomain[];
   readonly attempt: () => EnvelopePipelineOutcome;
   readonly message: ConsumedMessage;

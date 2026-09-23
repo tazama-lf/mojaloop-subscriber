@@ -41,27 +41,7 @@ export interface PpaConfig {
   caCertPath: string;
 }
 
-/** A directory of `<dfspId>.pem` files, watched for changes so adding a key never requires a restart. */
-export interface JwsConfig {
-  publicKeyDir: string;
-  /** Testing-only bypass, defaults `false`. When `true`, `verifyJws` never runs - every record is
-   * treated as signature-valid. Loudly observable (mla_jws_validation_bypassed). */
-  validationDisabled: boolean;
-  /** Retries after the initial attempt before an event is parked. Mirrors `PiiConfig.maxRetries`'s own default (3). */
-  maxRetries: number;
-  /** Base backoff in ms for the exponential 1x/2x/4x sequence, before jitter. Mirrors `PiiConfig.retryBaseMs`'s own default (1000). */
-  retryBaseMs: number;
-  /** Consecutive failures before the breaker trips - scoped process-wide, like the PII breaker, unlike PPA's per-partition one. */
-  circuitBreakerThreshold: number;
-  /** How often a parked event is reprobed once the initial retry burst is exhausted. */
-  reprobeIntervalMs: number;
-  /** How often the client retries attaching its directory watch after a failed attempt - without this, a directory appearing later never self-heals short of a restart. */
-  watchRetryIntervalMs: number;
-  /** How long the client waits after the last watch event before reloading, coalescing a burst of filesystem events so `reload()` never reads a truncated PEM mid-write. */
-  reloadDebounceMs: number;
-}
-
-/** Loaded once at service start from a securely mounted location - one file, not a watched directory like `JwsConfig`'s hot-reload. */
+/** Loaded once at service start from a securely mounted location - one file, restart to change. */
 export interface PiiConfig {
   secretPath: string;
   /** Retries after the initial attempt before an event is parked. */
@@ -89,7 +69,6 @@ export interface Configuration {
   logPretty: boolean;
   kafka: KafkaConfig;
   ppa: PpaConfig;
-  jws: JwsConfig;
   pii: PiiConfig;
   alert: AlertConfig;
 }
