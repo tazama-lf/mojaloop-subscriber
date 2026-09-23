@@ -142,14 +142,22 @@ const start = async (service: Service): Promise<void> => {
   await connectKafka(service);
 };
 
+/**
+ * A parked record's offset is uncommitted by design, so cancelling its reprobe loop on shutdown
+ * loses nothing - the next instance to own the partition redelivers it (qa-review-findings.md F-11).
+ * Errors are logged and rethrown rather than swallowed, so `registerSignalHandlers`'s `.catch`
+ * can tell a clean stop from a failed one and exit non-zero.
+ */
 const shutdown = async (service: Service, signal: string): Promise<void> => {
   service.logger.log(`Received ${signal}, shutting down`, { serviceOperation: 'shutdown' });
   try {
     service.parkWatchdog?.stop();
+    service.parkRegistry.cancelAll();
     await service.kafka?.disconnect();
     await service.server.close();
   } catch (err) {
     service.logger.error('Error during shutdown', err, { serviceOperation: 'shutdown' });
+    throw err;
   }
 };
 
@@ -200,7 +208,15 @@ const bootstrap = async (): Promise<void> => {
   await start(service);
 };
 
-bootstrap().catch((err: unknown) => {
-  bootstrapLogger.error('Failed to start cch-mla', err, { serviceOperation: 'bootstrap' });
-  process.exit(EXIT_CODE_ERROR);
-});
+// Guarded so a test can `import` this module (to exercise `shutdown` in isolation, qa-review-findings.md
+// F-11) without the import itself booting a real Kafka connection and HTTP listener as a side effect.
+/* istanbul ignore next -- exercised by running the compiled entrypoint, not by the Jest suite */
+if (require.main === module) {
+  bootstrap().catch((err: unknown) => {
+    bootstrapLogger.error('Failed to start cch-mla', err, { serviceOperation: 'bootstrap' });
+    process.exit(EXIT_CODE_ERROR);
+  });
+}
+
+export { shutdown };
+export type { Service };

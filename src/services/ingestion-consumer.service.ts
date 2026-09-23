@@ -468,9 +468,10 @@ const parkAndReprobeTransient = (params: TransientParkParams): void => {
     } finally {
       parkRegistry.tickEnd(partition);
       if (!done) {
-        setTimeout(() => {
+        const timer = setTimeout(() => {
           reprobe();
         }, domain.retry.reprobeIntervalMs);
+        parkRegistry.registerTimer(partition, timer);
       }
     }
   };
@@ -484,9 +485,12 @@ const parkAndReprobeTransient = (params: TransientParkParams): void => {
     },
   });
 
-  setTimeout(() => {
-    reprobe();
-  }, domain.retry.reprobeIntervalMs);
+  parkRegistry.registerTimer(
+    partition,
+    setTimeout(() => {
+      reprobe();
+    }, domain.retry.reprobeIntervalMs),
+  );
 };
 
 interface PpaParkParams {
@@ -561,9 +565,10 @@ const parkAndReprobePpa = (params: PpaParkParams): void => {
       // A broker problem, not a PPA problem - reprobing again on the same
       // timer retries the commit along with everything else.
       logger.error(`Failed to advance offset for a recovered parked event at ${at} - will retry`, err, context);
-      setTimeout(() => {
+      const timer = setTimeout(() => {
         reprobe();
       }, reprobeIntervalMs);
+      parkRegistry.registerTimer(partition, timer);
       return;
     }
 
@@ -630,9 +635,10 @@ const parkAndReprobePpa = (params: PpaParkParams): void => {
     } finally {
       parkRegistry.tickEnd(partition);
       if (!done) {
-        setTimeout(() => {
+        const timer = setTimeout(() => {
           reprobe();
         }, reprobeIntervalMs);
+        parkRegistry.registerTimer(partition, timer);
       }
     }
   };
@@ -646,7 +652,10 @@ const parkAndReprobePpa = (params: PpaParkParams): void => {
     },
   });
 
-  setTimeout(() => {
-    reprobe();
-  }, reprobeIntervalMs);
+  parkRegistry.registerTimer(
+    partition,
+    setTimeout(() => {
+      reprobe();
+    }, reprobeIntervalMs),
+  );
 };
