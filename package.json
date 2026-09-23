@@ -20,7 +20,6 @@
     "harness:up": "docker compose -f docker-compose.dev.yml up -d",
     "harness:down": "docker compose -f docker-compose.dev.yml down",
     "certs:generate": "bash tools/ppa-stub/scripts/generate-certs.sh",
-    "keys:generate": "ts-node --project tools/tsconfig.json tools/dfsp-keys/generate-keys.ts",
     "pii-secret:generate": "ts-node --project tools/tsconfig.json tools/pii-secret/generate-secret.ts",
     "feeder": "ts-node --project tools/tsconfig.json -r dotenv/config tools/capture-feeder/index.ts",
     "ppa-stub": "ts-node --project tools/tsconfig.json -r dotenv/config tools/ppa-stub/index.ts",

@@ -65,10 +65,7 @@ async function feedGroup(ctx: FeedContext, items: FeedItem[]): Promise<number> {
     await producer.send({ topic, messages: [message], acks: -1 });
     sent += 1;
     if (!options.quiet) {
-      print(
-        `  -> partition ${partition} offset(orig) ${item.record.offset}` +
-          `${item.corrupt ? ' [corrupt]' : ''}${item.stripSignature ? ' [strip-signature]' : ''}`,
-      );
+      print(`  -> partition ${partition} offset(orig) ${item.record.offset}${item.corrupt ? ' [corrupt]' : ''}`);
     }
   }
   return sent;

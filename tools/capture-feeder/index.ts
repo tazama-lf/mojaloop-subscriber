@@ -25,15 +25,9 @@ async function main(): Promise<void> {
     print(`Filtered to ${records.length} record(s) matching "${options.only}".`);
   }
 
-  const { items, resignSkipped } = applyScenarios(records, options);
+  const items = applyScenarios(records, options);
   if (items.length !== records.length) {
     print(`Scenario flags applied: ${records.length} -> ${items.length} item(s) to send.`);
-  }
-  if (resignSkipped > 0) {
-    print(
-      `--resign: ${resignSkipped} record(s) skipped - no signable body or no fspiop-source. ` +
-        'These are structural skips (egress and party-lookup records) that never reach JWS verification, so nothing is lost by not signing them.',
-    );
   }
 
   await produce(items, options);

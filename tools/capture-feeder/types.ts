@@ -52,9 +52,6 @@ export interface CliOptions {
   duplicateIndices: number[];
   dropOperations: string[];
   corruptIndices: number[];
-  stripSignatureIndices: number[];
-  resignIndices: number[];
-  tamperBodyIndices: number[];
   loop: boolean;
   /**
    * Target records-per-second (`--tps`). Phase 7's load test (plan.md §10)

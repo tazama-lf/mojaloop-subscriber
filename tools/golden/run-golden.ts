@@ -130,14 +130,11 @@ async function main(): Promise<void> {
       duplicateIndices: [],
       dropOperations: [],
       corruptIndices: [],
-      stripSignatureIndices: [],
-      resignIndices: [],
-      tamperBodyIndices: [],
       loop: false,
     };
     // Re-load and feed without going through the CLI's file-based flow twice
     // over stdout - produce() takes items directly.
-    const items = sourceRecords.map((record) => ({ record, corrupt: false, stripSignature: false, resign: false, tamperBody: false }));
+    const items = sourceRecords.map((record) => ({ record, corrupt: false }));
     await produce(items, feedOptions);
 
     print('Reading topic back...');

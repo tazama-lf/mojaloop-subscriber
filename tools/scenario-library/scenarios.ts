@@ -148,15 +148,6 @@ export const scenarios: Scenario[] = [
     expect: { minSkipped: { unreadable: 1 } },
   },
   {
-    name: 'missing-signature',
-    category: 'feeder',
-    description: 'Partition-2 slice with record index 15 (prepareTransfer/start) stripped of fspiop-signature.',
-    exercises: 'The US-MLA-05 missing/invalid-signature security-alert path.',
-    runnableNow: true,
-    feederArgs: ['--file', FIXTURE_SLICE, '--strip-signature', '15'],
-    expect: { minRejected: { 'missing-signature': 1 }, minAlerts: { signature: 1 } },
-  },
-  {
     name: 'ppa-503',
     category: 'stub-fault',
     description: 'ppa-stub returns 503 on every business-endpoint call.',
@@ -165,7 +156,7 @@ export const scenarios: Scenario[] = [
     stubControl: { mode: '503' },
     expect: { minOutcomes: { 'server-error': 1 } },
     clearFaultAfterFeed: true,
-    feederArgs: ['--file', FIXTURE_01, '--resign', '0-19'],
+    feederArgs: ['--file', FIXTURE_01],
   },
   {
     name: 'ppa-4xx',
@@ -176,7 +167,7 @@ export const scenarios: Scenario[] = [
     stubControl: { mode: '4xx' },
     expect: { minOutcomes: { 'client-error': 1 }, minAlerts: { rejection: 1 } },
     clearFaultAfterFeed: true,
-    feederArgs: ['--file', FIXTURE_01, '--resign', '0-19'],
+    feederArgs: ['--file', FIXTURE_01],
   },
   {
     name: 'ppa-timeout',
@@ -187,7 +178,7 @@ export const scenarios: Scenario[] = [
     stubControl: { mode: 'timeout' },
     expect: { minOutcomes: { timeout: 1 } },
     clearFaultAfterFeed: true,
-    feederArgs: ['--file', FIXTURE_01, '--resign', '0-19'],
+    feederArgs: ['--file', FIXTURE_01],
   },
   {
     name: 'ppa-flaky',
@@ -198,7 +189,7 @@ export const scenarios: Scenario[] = [
     stubControl: { mode: 'flaky' },
     expect: { minOutcomes: { 'server-error': 1 } },
     clearFaultAfterFeed: true,
-    feederArgs: ['--file', FIXTURE_01, '--resign', '0-19'],
+    feederArgs: ['--file', FIXTURE_01],
   },
   {
     name: 'broker-restart',

@@ -193,7 +193,7 @@ async function runBrokerRestart(): Promise<string[]> {
 /** mla-restart: MLA counters reset with the process, so the ppa-stub envelope set is the only surviving ground truth. */
 async function runMlaRestart(mla: { current: ManagedProcess }): Promise<string[]> {
   await resetStub();
-  const fedFirst = feed(['--file', '__tests__/fixtures/raw_export_500/raw_export_500.json', '--resign', '0-499', '--tps', '25']);
+  const fedFirst = feed(['--file', '__tests__/fixtures/raw_export_500/raw_export_500.json', '--tps', '25']);
   if (fedFirst === 0) return ['feeder produced nothing'];
   await waitQuiescent(GROUP_ID, 240_000);
   const expected = new Set(receivedEnvelopes().map(envelopeKey));
@@ -202,7 +202,7 @@ async function runMlaRestart(mla: { current: ManagedProcess }): Promise<string[]
   await resetStub();
   killProcess(mla.current);
   await sleep(2000);
-  feed(['--file', '__tests__/fixtures/raw_export_500/raw_export_500.json', '--resign', '0-499', '--tps', '25']);
+  feed(['--file', '__tests__/fixtures/raw_export_500/raw_export_500.json', '--tps', '25']);
   mla.current = await startMla(MLA_PORT);
   if (!(await waitQuiescent(GROUP_ID, 240_000))) return ['consumer lag did not return to zero after the MLA restart'];
   await sleep(3000);
@@ -214,7 +214,7 @@ async function runMlaRestart(mla: { current: ManagedProcess }): Promise<string[]
 /** two-mla-instances: a second instance must take a real share, and the delivered set must be identical to the single-instance baseline - no duplicates, no gaps. */
 async function runTwoInstances(): Promise<string[]> {
   await resetStub();
-  const fixture = ['--file', '__tests__/fixtures/raw_export_500/raw_export_500.json', '--resign', '0-499', '--tps', '125'];
+  const fixture = ['--file', '__tests__/fixtures/raw_export_500/raw_export_500.json', '--tps', '125'];
   feed(fixture);
   await waitQuiescent(GROUP_ID, 240_000);
   const baseline = new Set(receivedEnvelopes().map(envelopeKey));

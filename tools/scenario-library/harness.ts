@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { print } from '../lib/print';
@@ -11,8 +11,7 @@ import { print } from '../lib/print';
  * Phase 1 library passes, unattended, in CI, from a cold start."
  *
  * **Everything here exists because "from a cold start" is a real clause, not
- * a formality.** A developer's machine already has certs, DFSP keys, a PII
- * secret, a running broker with a 12-partition topic, and a compiled build;
+ * a formality.** A developer's machine already has certs, a PII secret, a running broker with a 12-partition topic, and a compiled build;
  * a CI runner has none of them, and every one of those is a way the suite
  * can pass locally and fail there. So this module creates each of them and
  * is explicit about which are safe to reuse and which must be rebuilt.
@@ -41,29 +40,6 @@ const TOPIC = process.env.KAFKA_AUDIT_TOPIC ?? 'topic-event-audit';
 const PARTITIONS = Number(process.env.KAFKA_PARTITIONS ?? '12');
 const STUB_CONTROL_PORT = Number(process.env.PPA_STUB_CONTROL_PORT ?? '4001');
 const STUB_CONTROL_URL = process.env.PPA_STUB_CONTROL_URL ?? `http://localhost:${String(STUB_CONTROL_PORT)}`;
-
-/** Every DFSP id that appears as an `fspiop-source` in the capture set. `--resign` needs a key per id. */
-export const DFSP_IDS = [
-  'test-zmw-dfsp',
-  'test-egp-dfsp',
-  'test-mwk-dfsp',
-  'test-kes-dfsp',
-  'hub-region-stg',
-  'test-fxp',
-  'test-mur-dfsp',
-  'test-etb-dfsp',
-  'test-rwf-dfsp',
-  'test-ugx-dfsp',
-  'hub-ug-stg',
-  'hub-zm-stg',
-  'hub-rw-stg',
-  'hub-mw-stg',
-  'hub-mu-stg',
-  'hub-ke-stg',
-  'test-fxp2',
-  'hub-et-stg',
-  'hub-eg-stg',
-];
 
 function run(command: string, args: string[], allowFailure = false): string {
   try {
@@ -122,15 +98,6 @@ export function bootstrapCredentials(): void {
   if (!existsSync(join(REPO_ROOT, 'tools', 'pii-secret', 'generated', 'local.secret'))) {
     print('  generating PII secret');
     run('npx', ['ts-node', '--project', 'tools/tsconfig.json', 'tools/pii-secret/generate-secret.ts']);
-  }
-  const storeDir = join(REPO_ROOT, 'tools', 'dfsp-keys', 'store');
-  if (!existsSync(storeDir)) mkdirSync(storeDir, { recursive: true });
-  const missing = DFSP_IDS.filter((id) => !existsSync(join(storeDir, `${id}.pem`)));
-  if (missing.length > 0) {
-    print(`  generating ${String(missing.length)} DFSP keypair(s)`);
-    for (const id of missing) {
-      run('npx', ['ts-node', '--project', 'tools/tsconfig.json', 'tools/dfsp-keys/generate-keys.ts', id]);
-    }
   }
 }
 

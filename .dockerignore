@@ -8,6 +8,4 @@ __tests__
 # into an image layer, including the ppa-stub test-stub image.
 tools/ppa-stub/certs
 tools/ppa-stub/output
-tools/dfsp-keys/private
-tools/dfsp-keys/store
 tools/pii-secret/generated

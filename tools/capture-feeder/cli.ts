@@ -34,13 +34,8 @@ function parseIndex(piece: string, raw: string): number {
  * A comma-separated list of indices, each either a single position (`10`) or
  * an inclusive range (`0-499`).
  *
- * Ranges exist for Phase 7's load test (plan.md §10): measuring ack latency
- * requires records that actually reach PPA, and every real captured signature
- * fails verification against locally generated keys (§13.1 - the DFSP public
- * keys are still unavailable), so a load feed has to re-sign its whole input.
- * Naming 500 indices individually to do that is not a usable interface.
  * Ranges are bounded by what the caller writes rather than by the record
- * count, so an over-wide range (`--resign 0-9999` on a 500-record capture) is
+ * count, so an over-wide range (`--corrupt 0-9999` on a 500-record capture) is
  * harmless - these lists are membership tests, not iteration bounds.
  */
 function parseIndexList(raw: string): number[] {
@@ -70,9 +65,6 @@ export function parseCliArgs(argv: string[]): CliOptions {
     duplicateIndices: [],
     dropOperations: [],
     corruptIndices: [],
-    stripSignatureIndices: [],
-    resignIndices: [],
-    tamperBodyIndices: [],
     loop: false,
     quiet: false,
   };
@@ -110,9 +102,6 @@ export function parseCliArgs(argv: string[]): CliOptions {
     '--duplicate': (f) => options.duplicateIndices.push(...parseIndexList(next(f))),
     '--drop': (f) => options.dropOperations.push(next(f)),
     '--corrupt': (f) => options.corruptIndices.push(...parseIndexList(next(f))),
-    '--strip-signature': (f) => options.stripSignatureIndices.push(...parseIndexList(next(f))),
-    '--resign': (f) => options.resignIndices.push(...parseIndexList(next(f))),
-    '--tamper-body': (f) => options.tamperBodyIndices.push(...parseIndexList(next(f))),
     '--loop': () => {
       options.loop = true;
     },

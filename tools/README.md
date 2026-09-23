@@ -50,9 +50,6 @@ npm run feeder -- --file <path> [--file <path> ...] [flags]
 | `--duplicate <idx>[,idx]` | Re-emit the record(s) at this index (position in the loaded/filtered list) immediately after the original. |
 | `--drop <operation>` | Omit every record whose `operation` tag matches. Repeatable. |
 | `--corrupt <idx>[,idx]` | Emit malformed JSON instead of the record's real value — the unreadable-message skip path. |
-| `--strip-signature <idx>[,idx]` | Remove `content.headers['fspiop-signature']` before emitting. |
-| `--resign <idx>[,idx]` | Re-sign against a locally generated keypair (`npm run keys:generate -- <dfspId>` first, matching the record's own `fspiop-source`) — US-MLA-05's "verify against a locally re-signed fixture." |
-| `--tamper-body <idx>[,idx]` | Mutate the body *after* signing (combine with `--resign`) — proves a tampered body fails verification distinctly. |
 | `--loop` | Repeat the whole feed indefinitely — sustained load, memory behaviour. |
 
 Every flag maps to an acceptance criterion with no other route to coverage — none is speculative.

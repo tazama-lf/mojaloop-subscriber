@@ -7,8 +7,7 @@ import { print } from '../lib/print';
 
 /**
  * `tools/pii-secret` - the local secret-generation mechanism US-PII-02 needs
- * to exercise tokenization without a real mounted Kubernetes Secret,
- * mirroring `tools/dfsp-keys/generate-keys.ts`'s role for JWS (Phase 3).
+ * to exercise tokenization without a real mounted Kubernetes Secret.
  * Never a substitute for a genuinely provisioned production secret - named
  * ownership and rotation strategy are both still open (`plan.md` §7.1 #2,
  * #4) - only for proving the tokenizer itself is correct.
