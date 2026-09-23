@@ -41,10 +41,9 @@ One cross-border payment produces exactly four Tazama messages downstream, and t
 | **1. Ingest** | Subscribe to the one Mojaloop audit topic, and only that topic. Resume from the last committed offset on every restart — never lose an event, never re-process cleanly. |
 | **2. Classify** | Work out which of the four event types (quote, FX quote, transfer, FX transfer) a given record is, and select the one canonical record where the topic carries duplicates. |
 | **3. Decode** | Extract the usable payload from transfer/FX-transfer events, which arrive base64-encoded. |
-| **4. Validate** | Check every event's DFSP signature before trusting or touching its content. |
-| **5. Tokenize** | Replace party-identity fields (MSISDNs, legal names) with deterministic tokens — after signature validation, never before, so the signature still checks out against what was actually signed. |
-| **6. Envelope** | Package the validated, tokenized event into a standard Event Envelope — the one contract the PPA ever sees. |
-| **7. Deliver** | Hand the envelope to the PPA over an authenticated channel, and only advance the Kafka offset once the PPA has durably accepted it. Retry and circuit-break on failure rather than dropping anything. |
+| **4. Tokenize** | Replace party-identity fields (MSISDNs, legal names) with deterministic tokens. DFSP signatures are validated by the switch before a record ever reaches the audit topic, so MLA does not re-validate them. |
+| **5. Envelope** | Package the tokenized event into a standard Event Envelope — the one contract the PPA ever sees. |
+| **6. Deliver** | Hand the envelope to the PPA over an authenticated channel, and only advance the Kafka offset once the PPA has durably accepted it. Retry and circuit-break on failure rather than dropping anything. |
 
 
 
