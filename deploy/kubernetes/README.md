@@ -16,7 +16,7 @@ CCH cluster.
 
 | Variable | Value | Status |
 | --- | --- | --- |
-| Container image | pinned by digest (`sha256:1e99…`, tag `a0437cd`) | Set. Digest pinning means the running version can never silently change under the same reference. This build includes fixes for all Critical- and High-severity issues identified during internal QA review; Medium- and Low-severity items remain open as follow-up work and will ship in a subsequent build. |
+| Container image | pinned by digest (`sha256:0907…`, tag `1e7610e`) | Set. Digest pinning means the running version can never silently change under the same reference. This build includes fixes for all Critical- and High-severity issues identified during internal QA review (Medium- and Low-severity items remain open as follow-up work) and removes MLA's own DFSP signature validation — the switch already validates every message before it reaches the audit topic, so a second validation in MLA guarded nothing. |
 | `KAFKA_BROKERS` | placeholder in `02-env-configmap.yaml` | **To be set by CCH** to the Kafka broker address reachable from the deployment cluster. |
 | `KAFKA_GROUP_ID` | `paysys_cch_mla` | Set. Confirmed not to conflict with existing consumer groups. Must remain dedicated to MLA — a shared or reused consumer group can disrupt existing payment processing. |
 | `KAFKA_AUDIT_TOPIC` | `topic-event-audit` | Confirm this matches the deployment target (12 partitions, 7-day / 250MB retention). |
