@@ -10,6 +10,14 @@ import type { EventEnvelope } from '../interfaces/event-envelope.interface';
 import type { Logger } from '../interfaces/logger.interface';
 import type { PpaClient, PpaDeliveryResult } from '../interfaces/ppa.interface';
 
+/** A trailing-slash-only path (the default for any URL with no explicit path) carries nothing to prepend. */
+const pathPrefix = (url: URL): string => {
+  if (url.search !== '' || url.hash !== '') {
+    throw new Error(`PPA URL must not contain a query string or fragment: ${url.toString()}`);
+  }
+  return url.pathname === '/' ? '' : url.pathname.replace(/\/+$/, '');
+};
+
 /**
  * The `PpaClient` port's only implementation.
  * Certs read once at construction - skipped entirely when `mtlsDisabled` (PPA_MTLS_DISABLED).
@@ -17,13 +25,14 @@ import type { PpaClient, PpaDeliveryResult } from '../interfaces/ppa.interface';
 export class HttpsPpaClient implements PpaClient {
   private readonly host: string;
   private readonly port: string;
+  private readonly basePath: string;
   private readonly timeoutMs: number;
   /** `undefined` exactly when `mtlsDisabled` is set - `deliver()` branches on `mtlsDisabled` itself, never on this being present, so the two can never drift apart. */
   private readonly tlsOptions?: { readonly key: Buffer; readonly cert: Buffer; readonly ca: Buffer };
   private readonly mtlsDisabled: boolean;
   private readonly logger: Logger;
-  /** A genuinely different destination from `baseUrl`, not just a different path on it - see `probeReady`. */
   private readonly healthUrl: URL;
+  private readonly healthBasePath: string;
 
   constructor(
     config: Pick<
@@ -36,7 +45,9 @@ export class HttpsPpaClient implements PpaClient {
     const url = new URL(config.baseUrl);
     this.host = url.hostname;
     this.port = url.port;
+    this.basePath = pathPrefix(url);
     this.healthUrl = new URL(config.healthBaseUrl);
+    this.healthBasePath = pathPrefix(this.healthUrl);
     this.timeoutMs = config.timeoutMs;
     this.mtlsDisabled = config.mtlsDisabled;
     this.tlsOptions = config.mtlsDisabled
@@ -52,7 +63,7 @@ export class HttpsPpaClient implements PpaClient {
   }
 
   async deliver(envelope: EventEnvelope): Promise<PpaDeliveryResult> {
-    const path = resolvePpaEndpoint(envelope.eventType);
+    const path = this.basePath + resolvePpaEndpoint(envelope.eventType);
     const body = JSON.stringify(envelope);
 
     const stage: ConnectionStage = { tcpConnected: false, timedOut: false };
@@ -114,7 +125,7 @@ export class HttpsPpaClient implements PpaClient {
       const options: https.RequestOptions = {
         host: this.healthUrl.hostname,
         port: this.healthUrl.port,
-        path: '/health/ready',
+        path: `${this.healthBasePath}/health/ready`,
         method: 'GET',
         signal: controller.signal,
         ...(secure && this.tlsOptions !== undefined ? { ca: this.tlsOptions.ca } : {}),

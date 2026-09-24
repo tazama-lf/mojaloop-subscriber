@@ -211,6 +211,63 @@ describe('HttpsPpaClient - the PpaClient port (US-MLA-06)', () => {
     expect(req.write).toHaveBeenCalledWith(JSON.stringify(buildEnvelope(eventType)));
   });
 
+  describe('a path prefix on PPA_BASE_URL', () => {
+    it('is prepended to the routed endpoint path, not dropped', async () => {
+      const req = new FakeRequest();
+      respondWith(req, 200);
+      (https.request as jest.Mock).mockReturnValue(req);
+      const prefixedConfig = { ...CONFIG, baseUrl: 'https://ppa.internal:4443/mla/v1' };
+
+      await new HttpsPpaClient(prefixedConfig, buildLogger()).deliver(buildEnvelope('QUOTE'));
+
+      expect(https.request).toHaveBeenCalledWith(expect.objectContaining({ path: '/mla/v1/QUOTES' }));
+    });
+
+    it('strips a trailing slash rather than producing a doubled slash', async () => {
+      const req = new FakeRequest();
+      respondWith(req, 200);
+      (https.request as jest.Mock).mockReturnValue(req);
+      const prefixedConfig = { ...CONFIG, baseUrl: 'https://ppa.internal:4443/mla/v1/' };
+
+      await new HttpsPpaClient(prefixedConfig, buildLogger()).deliver(buildEnvelope('QUOTE'));
+
+      expect(https.request).toHaveBeenCalledWith(expect.objectContaining({ path: '/mla/v1/QUOTES' }));
+    });
+
+    it('is absent from the routed path when baseUrl carries no path at all', async () => {
+      const req = new FakeRequest();
+      respondWith(req, 200);
+      (https.request as jest.Mock).mockReturnValue(req);
+
+      await new HttpsPpaClient(CONFIG, buildLogger()).deliver(buildEnvelope('QUOTE'));
+
+      expect(https.request).toHaveBeenCalledWith(expect.objectContaining({ path: '/QUOTES' }));
+    });
+
+    it('is also prepended to the health probe path, independently of the delivery base path', async () => {
+      const req = new FakeRequest();
+      respondWith(req, 200);
+      (https.request as jest.Mock).mockReturnValue(req);
+      const prefixedConfig = { ...CONFIG, baseUrl: 'https://ppa.internal:4443/mla/v1', healthBaseUrl: 'https://ppa.internal:4443/ops' };
+
+      await new HttpsPpaClient(prefixedConfig, buildLogger()).probeReady();
+
+      expect(https.request).toHaveBeenCalledWith(expect.objectContaining({ path: '/ops/health/ready' }));
+    });
+
+    it.each(['?a=b', '#fragment'])('rejects a baseUrl carrying %s at construction, before any request is made', (suffix) => {
+      const config = { ...CONFIG, baseUrl: `https://ppa.internal:4443/mla/v1${suffix}` };
+
+      expect(() => new HttpsPpaClient(config, buildLogger())).toThrow(/query string or fragment/);
+    });
+
+    it.each(['?a=b', '#fragment'])('rejects a healthBaseUrl carrying %s at construction too', (suffix) => {
+      const config = { ...CONFIG, healthBaseUrl: `https://ppa.internal:4443/ops${suffix}` };
+
+      expect(() => new HttpsPpaClient(config, buildLogger())).toThrow(/query string or fragment/);
+    });
+  });
+
   it('classifies HTTP 200 as success', async () => {
     const req = new FakeRequest();
     respondWith(req, 200);
