@@ -98,6 +98,7 @@ const buildMetrics = (): jest.Mocked<Metrics> => ({
   setConsumerLag: jest.fn(),
   observeAckLatencyMs: jest.fn(),
   incrementAlert: jest.fn(),
+  incrementAlertDropped: jest.fn(),
   render: jest.fn(),
 });
 

@@ -30,6 +30,8 @@ export interface Metrics {
   observeAckLatencyMs: (ms: number) => void;
   /** One occurrence per `Alert` port call, by `type` and `severity` - the metrics-based alert path a Prometheus/Alertmanager stack rules against directly. */
   incrementAlert: (type: string, severity: string) => void;
+  /** A webhook POST that was not sent - the in-flight cap was already full. The metrics-based sink above is unaffected; this only tracks loss on the secondary, best-effort webhook path. */
+  incrementAlertDropped: (type: string) => void;
   /** The current snapshot, rendered in Prometheus text exposition format. */
   render: () => Promise<string>;
 }

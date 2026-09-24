@@ -69,6 +69,7 @@ const buildMetrics = (): jest.Mocked<Metrics> => ({
   setConsumerLag: jest.fn(),
   observeAckLatencyMs: jest.fn(),
   incrementAlert: jest.fn(),
+  incrementAlertDropped: jest.fn(),
   render: jest.fn(),
 });
 /** Phase 6's fourth checklist item (`plan.md` §9) - the `Alert` port fake, same role as `buildLogger`/`buildMetrics` above; real sink behaviour (the metrics counter, the optional webhook) is `alert.client.test.ts`'s own job. */

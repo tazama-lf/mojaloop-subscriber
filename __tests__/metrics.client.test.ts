@@ -166,6 +166,15 @@ describe('PromClientMetrics', () => {
     expect(snapshot).toMatch(/mla_alerts_total\{[^}]*type="retry-exhaustion"[^}]*severity="informational"[^}]*\}\s+1/);
   });
 
+  it('increments mla_alerts_dropped_total by type - a webhook POST not sent because the in-flight cap was full', async () => {
+    const metrics = new PromClientMetrics(FUNCTION_NAME);
+
+    metrics.incrementAlertDropped('tokenization-failure');
+
+    const snapshot = await metrics.render();
+    expect(snapshot).toMatch(/mla_alerts_dropped_total\{[^}]*type="tokenization-failure"[^}]*\}\s+1/);
+  });
+
   it('increments mla_forwarded_total by eventType', async () => {
     const metrics = new PromClientMetrics(FUNCTION_NAME);
 

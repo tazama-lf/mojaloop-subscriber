@@ -25,6 +25,10 @@ const DEFAULT_KAFKA_SESSION_TIMEOUT_MS = 30_000;
 const DEFAULT_KAFKA_PARTITIONS_CONSUMED_CONCURRENTLY = 12;
 /** Short, since a slow/unreachable alert destination must never hold up the pipeline it's reporting on - delivery itself is fire-and-forget regardless. */
 const DEFAULT_ALERT_WEBHOOK_TIMEOUT_MS = 3000;
+/** Bounds a burst of alerts to a fixed number of concurrent sockets toward a destination this codebase does not control. */
+const DEFAULT_ALERT_WEBHOOK_MAX_IN_FLIGHT = 8;
+/** Long enough to fold a retry storm on one alert type into a single summary; short enough that the summary itself is still timely. */
+const DEFAULT_ALERT_WEBHOOK_COALESCE_MS = 10_000;
 /** Node's own `https.Agent` default is unbounded - a fixed ceiling here caps how many concurrent connections one instance can open to PPA. */
 const DEFAULT_PPA_MAX_SOCKETS = 32;
 const NO_BROKERS = 0;
@@ -47,6 +51,10 @@ const INTERVAL_MS_BOUNDS: NumberBounds = { min: 100, max: 3_600_000, integer: tr
 /** Below 100ms nothing completes a real TLS handshake; above 60s the burst-ceiling arithmetic in `assertRetryBurstsFitSessionTimeout` stops being a sane thing to ask a consumer to block on. */
 const PPA_TIMEOUT_MS_BOUNDS: NumberBounds = { min: 100, max: 60_000, integer: true };
 const ALERT_WEBHOOK_TIMEOUT_MS_BOUNDS: NumberBounds = { min: 100, max: 30_000, integer: true };
+/** 1 is a valid choice (no concurrency at all toward the webhook); 100 is far past what a single fire-and-forget notification sink should ever hold open. */
+const ALERT_WEBHOOK_MAX_IN_FLIGHT_BOUNDS: NumberBounds = { min: 1, max: 100, integer: true };
+/** Below 1s coalescing barely folds anything from a real retry burst; above 5 minutes a summary stops being timely. */
+const ALERT_WEBHOOK_COALESCE_MS_BOUNDS: NumberBounds = { min: 1000, max: 300_000, integer: true };
 /** kafkajs's own runner heartbeats between messages, not during one - a session timeout below a few seconds risks spurious rebalances even with no blocking burst in play at all. */
 const KAFKA_SESSION_TIMEOUT_MS_BOUNDS: NumberBounds = { min: 6_000, max: 3_600_000, integer: true };
 /** 1 is kafkajs's own current default, kept reachable rather than disallowed; 64 is far past any partition count this topic is realistically provisioned with. */
@@ -199,6 +207,13 @@ const loadPii = (env: Environment): Configuration['pii'] => ({
 const loadAlert = (env: Environment): Configuration['alert'] => ({
   webhookUrl: read(env, 'ALERT_WEBHOOK_URL'),
   webhookTimeoutMs: readNumber(env, 'ALERT_WEBHOOK_TIMEOUT_MS', DEFAULT_ALERT_WEBHOOK_TIMEOUT_MS, ALERT_WEBHOOK_TIMEOUT_MS_BOUNDS),
+  webhookMaxInFlight: readNumber(
+    env,
+    'ALERT_WEBHOOK_MAX_IN_FLIGHT',
+    DEFAULT_ALERT_WEBHOOK_MAX_IN_FLIGHT,
+    ALERT_WEBHOOK_MAX_IN_FLIGHT_BOUNDS,
+  ),
+  webhookCoalesceMs: readNumber(env, 'ALERT_WEBHOOK_COALESCE_MS', DEFAULT_ALERT_WEBHOOK_COALESCE_MS, ALERT_WEBHOOK_COALESCE_MS_BOUNDS),
 });
 
 /** Worst-case block time inside `eachMessage`, mirroring `retry-backoff.service.ts`'s full-jitter ceiling: `retryBaseMs * (2^maxRetries - 1)`. */
