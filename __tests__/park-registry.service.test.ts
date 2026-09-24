@@ -117,7 +117,7 @@ describe('ParkRegistry', () => {
     expect(registry.snapshot()).toHaveLength(1);
   });
 
-  it('registerTimer on an unregistered partition is a no-op, not a throw (qa-review-findings.md F-11)', () => {
+  it('registerTimer on an unregistered partition is a no-op, not a throw', () => {
     const registry = new ParkRegistry();
     expect(() => {
       registry.registerTimer(
@@ -127,7 +127,7 @@ describe('ParkRegistry', () => {
     }).not.toThrow();
   });
 
-  it('cancelAll clears every pending timer and empties the registry (qa-review-findings.md F-11)', () => {
+  it('cancelAll clears every pending timer and empties the registry', () => {
     jest.useFakeTimers();
     const registry = new ParkRegistry();
     const reprobeA = jest.fn();
@@ -147,7 +147,7 @@ describe('ParkRegistry', () => {
     jest.useRealTimers();
   });
 
-  it('cancelAll on an empty registry is a no-op, not a throw (qa-review-findings.md F-11)', () => {
+  it('cancelAll on an empty registry is a no-op, not a throw', () => {
     const registry = new ParkRegistry();
     expect(() => {
       registry.cancelAll();

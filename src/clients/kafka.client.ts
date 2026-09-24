@@ -55,12 +55,25 @@ export class KafkaClient implements KafkaConnection {
       sessionTimeout: config.sessionTimeoutMs,
     } satisfies ConsumerConfig);
     this.admin = this.kafka.admin();
+
+    // `connected` tracks kafkajs's own reported state rather than this class's connect()/disconnect()
+    // call boundaries, so a broker-side disconnect or crash mid-session is reflected too.
+    const { CONNECT, DISCONNECT, CRASH } = this.consumer.events;
+    this.consumer.on(CONNECT, () => {
+      this.connected = true;
+    });
+    this.consumer.on(DISCONNECT, () => {
+      this.connected = false;
+    });
+    this.consumer.on(CRASH, ({ payload }) => {
+      this.connected = false;
+      this.logger.error('Kafka consumer crashed', payload.error, { serviceOperation: 'KafkaClient.crash' });
+    });
   }
 
   async connect(): Promise<void> {
     await this.consumer.connect();
     await this.admin.connect();
-    this.connected = true;
     this.logger.log('Kafka consumer connected', { serviceOperation: 'KafkaClient.connect' });
     this.lagPollTimer = setInterval(() => {
       this.pollLag().catch((err: unknown) => {
@@ -78,7 +91,6 @@ export class KafkaClient implements KafkaConnection {
     }
     await this.admin.disconnect();
     await this.consumer.disconnect();
-    this.connected = false;
     this.logger.log('Kafka consumer disconnected', { serviceOperation: 'KafkaClient.disconnect' });
   }
 

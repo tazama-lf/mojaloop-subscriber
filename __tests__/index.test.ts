@@ -4,12 +4,12 @@ import { ParkRegistry } from '../src/services/park-registry.service';
 import type { Logger } from '../src/interfaces/logger.interface';
 
 /**
- * `shutdown` is the composition root's own cleanup path (qa-review-findings.md F-11): it must
- * cancel every outstanding park reprobe timer so none fires against an already-disconnected
- * consumer, and it must propagate a real failure rather than swallow it, so the orchestrator can
- * tell a clean stop from a failed one by exit code. `index.ts`'s auto-run `bootstrap()` call is
- * guarded behind `require.main === module`, so importing this module here does not itself try to
- * connect to a real broker or open a real HTTP listener.
+ * `shutdown` is the composition root's own cleanup path: it cancels every outstanding park
+ * reprobe timer so none fires against an already-disconnected consumer, and propagates a real
+ * failure rather than swallowing it, so the orchestrator can tell a clean stop from a failed one
+ * by exit code. `index.ts`'s auto-run `bootstrap()` call is guarded behind `require.main ===
+ * module`, so importing this module here does not itself try to connect to a real broker or open
+ * a real HTTP listener.
  */
 describe('shutdown', () => {
   const buildLogger = (): jest.Mocked<Logger> => ({
@@ -82,7 +82,7 @@ describe('shutdown', () => {
     expect(service.server.close as jest.Mock).toHaveBeenCalledTimes(1);
   });
 
-  it('logs and rethrows when kafka.disconnect fails, instead of swallowing the error (qa-review-findings.md F-11)', async () => {
+  it('logs and rethrows when kafka.disconnect fails, instead of swallowing the error', async () => {
     const failure = new Error('broker unreachable');
     const service = buildService({
       kafka: { disconnect: jest.fn().mockRejectedValue(failure) } as unknown as Service['kafka'],

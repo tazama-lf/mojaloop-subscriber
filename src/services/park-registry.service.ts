@@ -22,7 +22,7 @@ interface ParkState {
   /** True for the duration of one in-flight reprobe attempt - guards `retrigger` against launching a second, concurrent attempt on top of one that simply hasn't finished yet (qa-review-findings.md F-10). */
   ticking: boolean;
   retrigger: () => void;
-  /** The reprobe loop's own pending `setTimeout`, if one is currently scheduled - `undefined` while a tick is in flight and no next one has been armed yet. Tracked here so `cancelAll` (F-11) can reach every outstanding timer without the reprobe loops threading a handle back out themselves. */
+  /** The reprobe loop's own pending `setTimeout`, if one is currently scheduled - `undefined` while a tick is in flight and no next one has been armed yet. Tracked here so `cancelAll` can reach every outstanding timer without the reprobe loops threading a handle back out themselves. */
   pendingTimer?: NodeJS.Timeout;
 }
 
@@ -84,9 +84,9 @@ export class ParkRegistry {
   }
 
   /**
-   * Cancels every reprobe loop's pending timer and clears the registry (qa-review-findings.md F-11).
-   * A parked record's offset is uncommitted by design, so losing its in-flight reprobe loses
-   * nothing - the next instance to own the partition redelivers it from the last committed offset.
+   * Cancels every reprobe loop's pending timer and clears the registry. A parked record's offset
+   * is uncommitted by design, so losing its in-flight reprobe loses nothing - the next instance to
+   * own the partition redelivers it from the last committed offset.
    */
   cancelAll(): void {
     for (const entry of this.parks.values()) {
