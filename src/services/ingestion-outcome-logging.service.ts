@@ -8,6 +8,7 @@ import type { Alert } from '../interfaces/alert.interface';
 import type { Logger, LogContext } from '../interfaces/logger.interface';
 import type { Metrics } from '../interfaces/metrics.interface';
 import type { PpaDeliveryResult } from '../interfaces/ppa.interface';
+import { TOKEN_PREFIX } from './tokenization.service';
 
 /** Leaf dispatch only - given an already-decided outcome, logs/meters/alerts it; retry/park/breaker orchestration stays in `ingestion-consumer.service.ts`. */
 
@@ -65,7 +66,50 @@ const logEnvelopeSkip = (outcome: SkippedOutcome, at: string, correlationId: str
   }
 };
 
-/** Logs the full envelope, not just `id`/`eventType` - an operator investigating a rejection needs the actual rejected body in hand. */
+const REDACTED_ILP_PACKET = '<redacted ilpPacket>';
+const REDACTED_PERSONAL_INFO = '<redacted personalInfo>';
+
+/** True only for a value this pipeline itself produced - a token is safe to log verbatim since it is already irreversible. */
+const isToken = (value: unknown): boolean => typeof value === 'string' && value.startsWith(TOKEN_PREFIX);
+
+/** `partyIdentifier` with an already-tokenized value left as-is, and a still-raw one redacted. */
+const maskPartyIdInfo = (partyIdInfo: unknown): unknown => {
+  if (typeof partyIdInfo !== 'object' || partyIdInfo === null) return partyIdInfo;
+  const { partyIdentifier, ...rest } = partyIdInfo as Record<string, unknown>;
+  return { ...rest, partyIdentifier: isToken(partyIdentifier) ? partyIdentifier : '<redacted partyIdentifier>' };
+};
+
+/** A shallow party object (`payer`/`payee`): `personalInfo` masked whole, `partyIdInfo.partyIdentifier` masked unless already tokenized. */
+const maskParty = (party: unknown): unknown => {
+  if (typeof party !== 'object' || party === null) return party;
+  const { personalInfo, partyIdInfo, ...rest } = party as Record<string, unknown>;
+  return {
+    ...rest,
+    ...(partyIdInfo !== undefined ? { partyIdInfo: maskPartyIdInfo(partyIdInfo) } : {}),
+    ...(personalInfo !== undefined ? { personalInfo: REDACTED_PERSONAL_INFO } : {}),
+  };
+};
+
+/**
+ * A copy of `envelope` with every field this codebase knows carries PII masked, for logging only -
+ * never the value delivered to PPA or stored anywhere else. The ILP packet (`body.ilpPacket`) is
+ * exempt from tokenization by design (it is cryptographically bound into the transfer), so it
+ * reaches this function in cleartext and must be masked here instead.
+ */
+export const maskEnvelopeForLog = (envelope: EventEnvelope): EventEnvelope => {
+  const { payer, payee, ilpPacket, ...restOfBody } = envelope.body;
+  return {
+    ...envelope,
+    body: {
+      ...restOfBody,
+      ...(payer !== undefined ? { payer: maskParty(payer) } : {}),
+      ...(payee !== undefined ? { payee: maskParty(payee) } : {}),
+      ...(ilpPacket !== undefined ? { ilpPacket: REDACTED_ILP_PACKET } : {}),
+    },
+  };
+};
+
+/** Logs the envelope with its own PII fields masked - an operator investigating a rejection needs the rejected shape in hand, and PPA's own write-ahead record (persisted before it responds) holds the unmasked body if the full value is ever genuinely needed. */
 export const logPpaPermanentRejection = (
   delivery: Extract<PpaDeliveryResult, { outcome: 'client-error' }>,
   envelope: EventEnvelope,
@@ -79,9 +123,9 @@ export const logPpaPermanentRejection = (
     eventType: envelope.eventType,
     serviceOperation: 'ingestion.ppa-delivery',
   };
-  const message = `PPA rejected the envelope at ${at} with HTTP ${String(delivery.status)} - permanent, advancing. Envelope: ${JSON.stringify(envelope)}`;
+  const message = `PPA rejected the envelope at ${at} with HTTP ${String(delivery.status)} - permanent, advancing. Envelope: ${JSON.stringify(maskEnvelopeForLog(envelope))}`;
   logger.error(message, undefined, context);
-  // The full envelope stays in the log line above only - the alert payload carries just the identifying fields, never raw PII.
+  // The masked envelope stays in the log line above only - the alert payload carries just the identifying fields, never any part of the body.
   alert.raiseRejectionAlert(`PPA rejected the envelope at ${at} with HTTP ${String(delivery.status)} - permanent, advancing`, context);
 };
 
