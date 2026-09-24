@@ -31,13 +31,11 @@ describe('FilePiiSecretClient (US-PII-02: "loaded once, when the service starts"
     expect(client.getSecret()).toEqual({ outcome: 'available', secret: bytes });
   });
 
-  it('reports unavailable, with a reason, when the file does not exist - never throws from the constructor', () => {
+  it('throws, refusing to start, when the file does not exist (F-25: a missing secret is fatal at boot, not a runtime state)', () => {
     const logger = buildLogger();
     const missingPath = path.join(dir, 'does-not-exist');
 
-    const client = new FilePiiSecretClient(missingPath, logger);
-
-    expect(client.getSecret()).toEqual({ outcome: 'unavailable', reason: expect.any(String) });
+    expect(() => new FilePiiSecretClient(missingPath, logger)).toThrow();
     expect(logger.error).toHaveBeenCalled();
   });
 
@@ -47,7 +45,7 @@ describe('FilePiiSecretClient (US-PII-02: "loaded once, when the service starts"
     const secretString = bytes.toString('utf8');
     const missingPath = path.join(dir, 'does-not-exist');
 
-    new FilePiiSecretClient(missingPath, logger); // eslint-disable-line no-new -- exercising the constructor's own logging side effect is the point of this test
+    expect(() => new FilePiiSecretClient(missingPath, logger)).toThrow();
 
     for (const call of logger.error.mock.calls) {
       for (const arg of call) {
@@ -58,12 +56,13 @@ describe('FilePiiSecretClient (US-PII-02: "loaded once, when the service starts"
 
   it('does not watch the file for changes - a secret written after construction is not picked up (deliberately - restart to change)', () => {
     const secretPath = path.join(dir, 'secret');
+    writeFileSync(secretPath, randomBytes(32));
     const client = new FilePiiSecretClient(secretPath, buildLogger());
-    expect(client.getSecret()).toEqual({ outcome: 'unavailable', reason: expect.any(String) });
+    const firstRead = client.getSecret();
 
     writeFileSync(secretPath, randomBytes(32));
 
-    expect(client.getSecret()).toEqual({ outcome: 'unavailable', reason: expect.any(String) });
+    expect(client.getSecret()).toEqual(firstRead);
   });
 
   it('getSecret is a stable, repeatable lookup - the same result on every call, no re-read from disk', () => {

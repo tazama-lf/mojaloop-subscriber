@@ -194,13 +194,13 @@ const registerSignalHandlers = (service: Service): void => {
   });
 };
 
-/** Invalid configuration is fatal - the service refuses to start rather than run degraded (engineering-rules.md §6.1). */
+/** Invalid configuration or an unreadable PII secret is fatal - the service refuses to start rather than run degraded (engineering-rules.md §6.1). */
 const bootstrap = async (): Promise<void> => {
   let service: Service;
   try {
     service = build();
   } catch (err) {
-    bootstrapLogger.error('Invalid configuration - refusing to start', err, { serviceOperation: 'bootstrap' });
+    bootstrapLogger.error('Failed to build the service - refusing to start', err, { serviceOperation: 'bootstrap' });
     process.exit(EXIT_CODE_ERROR);
   }
 
