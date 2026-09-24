@@ -32,6 +32,9 @@ const TOKENIZE_PATHS_BY_EVENT_TYPE: Readonly<Partial<Record<EventType, readonly 
     ['payer', 'partyIdInfo', 'partyIdentifier'],
     ['payee', 'partyIdInfo', 'partyIdentifier'],
     ['payer', 'personalInfo', 'complexName'],
+    ['payee', 'personalInfo', 'complexName'],
+    ['payer', 'name'],
+    ['payee', 'name'],
   ],
   FXQUOTE: [
     ['payer', 'partyIdInfo', 'partyIdentifier'],

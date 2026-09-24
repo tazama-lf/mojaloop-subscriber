@@ -90,6 +90,8 @@ describe('tokenizeBody - QUOTE (postQuotes request leg)', () => {
     expect(asObject(payer.partyIdInfo).partyIdentifier).toMatch(TOKEN_PATTERN);
     expect(asObject(payee.partyIdInfo).partyIdentifier).toMatch(TOKEN_PATTERN);
     expect(asObject(payer.personalInfo).complexName).toMatch(TOKEN_PATTERN);
+    expect(asObject(payee.personalInfo).complexName).toMatch(TOKEN_PATTERN);
+    expect(payer.name).toMatch(TOKEN_PATTERN);
   });
 
   it('actually changes the value, not merely re-formats it', () => {
@@ -102,14 +104,36 @@ describe('tokenizeBody - QUOTE (postQuotes request leg)', () => {
     expect(asObject(asObject(result.body.payer).partyIdInfo).partyIdentifier).not.toBe(originalPartyIdentifier);
   });
 
-  it('leaves the payee legal name untouched - absent from the Fields-to-Tokenize table, not an oversight (core-knowledge.md §4.1)', () => {
+  it('tokenizes the payee legal name (F-28: added to the Fields-to-Tokenize table alongside payer.name)', () => {
     const body = bodyOf('postQuotes', 'start');
     const originalPayeePersonalInfo = asObject(body.payee).personalInfo;
 
     const result = tokenizeBody(body, 'QUOTE', buildSecretStore(SECRET));
     if (result.outcome !== 'tokenized') throw new Error('unreachable');
 
-    expect(asObject(result.body.payee).personalInfo).toEqual(originalPayeePersonalInfo);
+    expect(asObject(result.body.payee).personalInfo).not.toEqual(originalPayeePersonalInfo);
+    expect(asObject(asObject(result.body.payee).personalInfo).complexName).toMatch(TOKEN_PATTERN);
+  });
+
+  it('tokenizes the payer display name (F-28) - a separate field from personalInfo.complexName, both identify the same person', () => {
+    const body = bodyOf('postQuotes', 'start');
+    const originalPayerName = asObject(body.payer).name;
+
+    const result = tokenizeBody(body, 'QUOTE', buildSecretStore(SECRET));
+    if (result.outcome !== 'tokenized') throw new Error('unreachable');
+
+    expect(asObject(result.body.payer).name).not.toBe(originalPayerName);
+    expect(asObject(result.body.payer).name).toMatch(TOKEN_PATTERN);
+  });
+
+  it('leaves the payee display name path untouched when absent - "where present" applies the same way a payer.name row already does', () => {
+    const body = bodyOf('postQuotes', 'start');
+    expect(asObject(body.payee).name).toBeUndefined(); // this capture's payee carries no display name
+
+    const result = tokenizeBody(body, 'QUOTE', buildSecretStore(SECRET));
+    if (result.outcome !== 'tokenized') throw new Error('unreachable');
+
+    expect(asObject(result.body.payee).name).toBeUndefined();
   });
 
   it('never touches the transaction amount - the regression case, not just a positive one', () => {
