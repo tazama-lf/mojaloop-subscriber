@@ -77,6 +77,7 @@ describe('loadConfiguration', () => {
         clientCertPath: 'tools/ppa-stub/certs/client.crt',
         clientKeyPath: 'tools/ppa-stub/certs/client.key',
         caCertPath: 'tools/ppa-stub/certs/ca.crt',
+        maxSockets: 32,
       });
     });
 
@@ -171,6 +172,7 @@ describe('loadConfiguration', () => {
         PII_REPROBE_INTERVAL_MS: '15000',
         KAFKA_LAG_POLL_INTERVAL_MS: '5000',
         KAFKA_PARTITIONS_CONSUMED_CONCURRENTLY: '8',
+        PPA_MAX_SOCKETS: '64',
       });
 
       expect(config.functionName).toBe('mla-one');
@@ -195,6 +197,7 @@ describe('loadConfiguration', () => {
       expect(config.ppa.clientCertPath).toBe('/mnt/ppa-mtls/client.crt');
       expect(config.ppa.clientKeyPath).toBe('/mnt/ppa-mtls/client.key');
       expect(config.ppa.caCertPath).toBe('/mnt/ppa-mtls/ca.crt');
+      expect(config.ppa.maxSockets).toBe(64);
       expect(config.pii.secretPath).toBe('/mnt/secrets/pii.key');
       expect(config.pii.maxRetries).toBe(4);
       expect(config.pii.retryBaseMs).toBe(500);
@@ -337,6 +340,9 @@ describe('loadConfiguration', () => {
       ['KAFKA_SESSION_TIMEOUT_MS', '3600001', 'between 6000 and 3600000'],
       ['KAFKA_PARTITIONS_CONSUMED_CONCURRENTLY', '0', 'between 1 and 64'], // qa-review-findings.md F-08
       ['KAFKA_PARTITIONS_CONSUMED_CONCURRENTLY', '65', 'between 1 and 64'],
+      ['PPA_MAX_SOCKETS', '0', 'between 1 and 256'],
+      ['PPA_MAX_SOCKETS', '257', 'between 1 and 256'],
+      ['PPA_MAX_SOCKETS', '10.5', 'an integer between 1 and 256'],
     ])('rejects %s=%s naming the variable and its bound', (name, value, messageFragment) => {
       expect(() => loadConfiguration({ ...minimalSecurityConfig, [name]: value })).toThrow(`Environment variable ${name} must be`);
       expect(() => loadConfiguration({ ...minimalSecurityConfig, [name]: value })).toThrow(messageFragment);

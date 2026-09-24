@@ -25,6 +25,8 @@ const DEFAULT_KAFKA_SESSION_TIMEOUT_MS = 30_000;
 const DEFAULT_KAFKA_PARTITIONS_CONSUMED_CONCURRENTLY = 12;
 /** Short, since a slow/unreachable alert destination must never hold up the pipeline it's reporting on - delivery itself is fire-and-forget regardless. */
 const DEFAULT_ALERT_WEBHOOK_TIMEOUT_MS = 3000;
+/** Node's own `https.Agent` default is unbounded - a fixed ceiling here caps how many concurrent connections one instance can open to PPA. */
+const DEFAULT_PPA_MAX_SOCKETS = 32;
 const NO_BROKERS = 0;
 
 /** Bounds for `readNumber` - unbounded settings previously allowed e.g. `PPA_TIMEOUT_MS=0` (aborts every delivery) or negative retry counts. */
@@ -49,6 +51,8 @@ const ALERT_WEBHOOK_TIMEOUT_MS_BOUNDS: NumberBounds = { min: 100, max: 30_000, i
 const KAFKA_SESSION_TIMEOUT_MS_BOUNDS: NumberBounds = { min: 6_000, max: 3_600_000, integer: true };
 /** 1 is kafkajs's own current default, kept reachable rather than disallowed; 64 is far past any partition count this topic is realistically provisioned with. */
 const KAFKA_PARTITIONS_CONSUMED_CONCURRENTLY_BOUNDS: NumberBounds = { min: 1, max: 64, integer: true };
+/** 1 disables real concurrency, which is still a valid choice for a low-traffic deployment; 256 is far past what one instance should ever hold open to a single downstream. */
+const PPA_MAX_SOCKETS_BOUNDS: NumberBounds = { min: 1, max: 256, integer: true };
 /** `retryBaseMs * 2^n` growth - see `retry-backoff.service.ts`'s own `EXPONENT_BASE`, mirrored here rather than imported so this module stays free of any dependency beyond pure config arithmetic. */
 const RETRY_EXPONENT_BASE = 2;
 
@@ -173,6 +177,7 @@ const loadPpa = (env: Environment): Configuration['ppa'] => {
     clientCertPath: mtlsDisabled ? readString(env, 'PPA_CLIENT_CERT_PATH', '') : readRequiredString(env, 'PPA_CLIENT_CERT_PATH'),
     clientKeyPath: mtlsDisabled ? readString(env, 'PPA_CLIENT_KEY_PATH', '') : readRequiredString(env, 'PPA_CLIENT_KEY_PATH'),
     caCertPath: mtlsDisabled ? readString(env, 'PPA_CA_CERT_PATH', '') : readRequiredString(env, 'PPA_CA_CERT_PATH'),
+    maxSockets: readNumber(env, 'PPA_MAX_SOCKETS', DEFAULT_PPA_MAX_SOCKETS, PPA_MAX_SOCKETS_BOUNDS),
   };
 };
 

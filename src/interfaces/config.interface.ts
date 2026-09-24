@@ -39,6 +39,8 @@ export interface PpaConfig {
   clientKeyPath: string;
   /** The CA certificate MLA trusts PPA's server certificate against. Not required when `mtlsDisabled` is true. */
   caCertPath: string;
+  /** Upper bound on concurrent keep-alive connections to PPA from this instance. */
+  maxSockets: number;
 }
 
 /** Loaded once at service start from a securely mounted location - one file, restart to change. */
