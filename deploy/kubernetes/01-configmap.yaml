@@ -39,6 +39,8 @@ data:
   # decided. The metrics-based sink (mla_alerts_total, /metrics) is active
   # regardless and needs no destination decided to be useful.
   ALERT_WEBHOOK_TIMEOUT_MS: "3000"
+  ALERT_WEBHOOK_MAX_IN_FLIGHT: "8"
+  ALERT_WEBHOOK_COALESCE_MS: "10000"
 
   LOG_LEVEL: "info"
   # Structured JSON output, for consumption by a cluster-side log aggregator.
