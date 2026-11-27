@@ -19,8 +19,8 @@ spec:
         - name: cch-mla-registry
       containers:
         - name: cch-mla
-          # Tag :1e7610e for reference; the digest below is the actual pin.
-          image: "ghcr.io/psl-izyane-cch-frms/cch-mla@sha256:09071231d50cc555379606f92f25206c39eccde2b0b779b9e08af7702d376177"
+          # Tag :1f5778b for reference; the digest below is the actual pin.
+          image: "ghcr.io/psl-izyane-cch-frms/cch-mla@sha256:a051621ff8ddd230878cf18eb199cadbdf688f57749a809554952346491d5529"
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 3001
