@@ -47,6 +47,7 @@ jest.mock('kafkajs', () => ({
 }));
 
 jest.mock('kafka-lz4-lite', () => ({ codec: jest.fn() }));
+jest.mock('kafkajs-snappy', () => jest.fn());
 
 const LAG_POLL_INTERVAL_MS = 10_000;
 const SESSION_TIMEOUT_MS = 30_000;

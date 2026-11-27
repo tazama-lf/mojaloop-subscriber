@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Kafka, CompressionCodecs, CompressionTypes, type Admin, type Consumer, type ConsumerConfig } from 'kafkajs';
 import { codec as lz4Codec } from 'kafka-lz4-lite';
+import SnappyCodec from 'kafkajs-snappy';
 import type { KafkaConfig } from '../interfaces/config.interface';
 import type { ConsumedMessage, KafkaConnection, MessageHandler } from '../interfaces/kafka.interface';
 import type { Logger } from '../interfaces/logger.interface';
@@ -9,8 +10,12 @@ import type { Metrics } from '../interfaces/metrics.interface';
 /**
  * `topic-event-audit` producers compress with LZ4, which kafkajs does not ship a codec for -
  * unregistered, every fetch containing an LZ4 batch throws and crashes the consumer outright.
+ * Snappy is registered for the same reason: it is the default for common producers (rpk among
+ * them), and one Snappy batch would otherwise stop consumption for good (KafkaJSNotImplemented
+ * is not retriable). ZSTD is not registered; its codec needs a native binding.
  */
 CompressionCodecs[CompressionTypes.LZ4] = lz4Codec;
+CompressionCodecs[CompressionTypes.Snappy] = SnappyCodec;
 
 const NEXT_OFFSET = 1n;
 const NO_COMMITTED_OFFSET = '-1';
