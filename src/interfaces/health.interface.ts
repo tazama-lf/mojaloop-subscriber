@@ -8,9 +8,13 @@ export type PiiSecretReadiness = 'UP' | 'DOWN';
 
 export type HealthStatus = 'UP' | 'DOWN';
 
+/** STOPPED fails liveness: a consumer that has stopped for good leaves the process up but idle, which only a restart fixes. */
+export type KafkaLiveness = 'DISABLED' | 'RUNNING' | 'STOPPED';
+
 export interface LivenessReport {
   status: HealthStatus;
   service: string;
+  kafka: KafkaLiveness;
 }
 
 export interface ReadinessReport {

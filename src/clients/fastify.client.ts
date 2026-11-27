@@ -13,7 +13,8 @@ export const createHttpServer = (health: HealthProvider, metrics: Metrics): Fast
   const fastify = Fastify({ logger: false });
 
   fastify.get('/health/live', (_request, reply) => {
-    reply.status(HTTP_OK).send(health.liveness());
+    const report = health.liveness();
+    reply.status(report.status === 'UP' ? HTTP_OK : HTTP_SERVICE_UNAVAILABLE).send(report);
   });
 
   fastify.get('/health/ready', (_request, reply) => {

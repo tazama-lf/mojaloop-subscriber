@@ -15,7 +15,7 @@ import type { Logger } from './interfaces/logger.interface';
 import type { Metrics } from './interfaces/metrics.interface';
 import type { PpaClient } from './interfaces/ppa.interface';
 import { loadConfiguration } from './services/config.service';
-import { createHealthProvider, resolveKafkaReadiness, resolvePiiSecretReadiness } from './services/health.service';
+import { createHealthProvider, resolveKafkaLiveness, resolveKafkaReadiness, resolvePiiSecretReadiness } from './services/health.service';
 import { CircuitBreaker } from './services/circuit-breaker.service';
 import { createIngestionHandler } from './services/ingestion-consumer.service';
 import { ParkRegistry } from './services/park-registry.service';
@@ -74,6 +74,7 @@ const build = (): Service => {
     config.functionName,
     () => resolveKafkaReadiness(config.kafka.enabled, kafka?.isConnected() ?? false),
     () => resolvePiiSecretReadiness(secretStore.getSecret().outcome === 'available'),
+    () => resolveKafkaLiveness(config.kafka.enabled, kafka?.isConsumerAlive() ?? true),
   );
 
   return {
@@ -94,7 +95,7 @@ const build = (): Service => {
 /**
  * A broker that is unreachable at startup is transient, not fatal: the service
  * stays up and reports `/health/ready` DOWN so the orchestrator keeps it out of
- * rotation.
+ * rotation, and `/health/live` DOWN so the orchestrator restarts it to try again.
  */
 const connectKafka = async (service: Service): Promise<void> => {
   if (service.kafka === undefined) {
@@ -122,6 +123,8 @@ const connectKafka = async (service: Service): Promise<void> => {
     );
   } catch (err) {
     service.logger.error('Kafka consumer failed to connect/subscribe/run at startup', err, { serviceOperation: 'start' });
+    // Nothing retries a failed startup, so the process would sit up but idle; failing liveness gets it restarted.
+    service.kafka.markFailed('failed at startup');
   }
 };
 

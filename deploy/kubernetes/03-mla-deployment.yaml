@@ -46,9 +46,12 @@ spec:
             - name: PII_SECRET_PATH
               value: /secrets/pii-secret/secret
           livenessProbe:
+            # DOWN once the Kafka consumer has stopped for good (crash without restart, startup
+            # failure, or stopped past a 60s grace). Three failures restart the pod in ~45s.
             httpGet: { path: /health/live, port: 3001 }
             initialDelaySeconds: 5
             periodSeconds: 15
+            failureThreshold: 3
           readinessProbe:
             # Reflects Kafka connectivity and PII secret load only - never PPA.
             # A downstream PPA outage must not pull a healthy replica out of rotation.

@@ -20,6 +20,8 @@ const mockConsumer = {
   commitOffsets: jest.fn<Promise<void>, [unknown]>(),
   pause: jest.fn(),
   resume: jest.fn(),
+  events: { CRASH: 'consumer.crash', STOP: 'consumer.stop', DISCONNECT: 'consumer.disconnect', GROUP_JOIN: 'consumer.group_join' },
+  on: jest.fn<() => void, [string, (event: { payload: { error: Error; restart: boolean } }) => void]>(),
 };
 /** Phase 6 (`plan.md` §9): the separate admin connection `mla_consumer_lag` polls through. */
 const mockAdmin = {
@@ -425,6 +427,94 @@ describe('KafkaClient', () => {
       await jest.advanceTimersByTimeAsync(LAG_POLL_INTERVAL_MS * 3);
 
       expect(mockAdmin.fetchTopicOffsets.mock.calls.length).toBe(pollsBeforeDisconnect);
+    });
+  });
+  describe('consumer state and liveness (CCH UAT round 5 D4)', () => {
+    const GRACE_MS = 60_000;
+    type Listener = (event: { payload: { error: Error; restart: boolean } }) => void;
+    const emit = (eventName: string, payload: { error: Error; restart: boolean } = { error: new Error('x'), restart: false }): void => {
+      const listener = mockConsumer.on.mock.calls.filter(([name]) => name === eventName).at(-1)?.[1] as Listener | undefined;
+      if (listener === undefined) throw new Error(`no listener for ${eventName}`);
+      listener({ payload });
+    };
+    const connected = async (): Promise<KafkaClient> => {
+      mockConsumer.connect.mockResolvedValue(undefined);
+      mockAdmin.connect.mockResolvedValue(undefined);
+      const client = new KafkaClient(config, logger, buildMetrics());
+      await client.connect();
+      return client;
+    };
+
+    it('is alive from construction, before anything has stopped', () => {
+      expect(new KafkaClient(config, logger, buildMetrics()).isConsumerAlive()).toBe(true);
+    });
+
+    it('fails liveness at once when the consumer crashes and kafkajs will not restart it', async () => {
+      const client = await connected();
+
+      emit('consumer.crash', { error: new Error('not retriable'), restart: false });
+
+      expect(client.isConsumerAlive()).toBe(false);
+      expect(client.isConnected()).toBe(false);
+    });
+
+    it('stays alive through a crash kafkajs restarts, as long as the consumer rejoins within the grace window', async () => {
+      const client = await connected();
+      const t0 = Date.now();
+
+      emit('consumer.stop');
+      emit('consumer.disconnect');
+      emit('consumer.crash', { error: new Error('broker gone'), restart: true });
+
+      expect(client.isConsumerAlive(t0 + GRACE_MS - 1)).toBe(true);
+      expect(client.isConnected()).toBe(false);
+
+      emit('consumer.group_join');
+
+      expect(client.isConsumerAlive(t0 + GRACE_MS * 10)).toBe(true);
+      expect(client.isConnected()).toBe(true);
+    });
+
+    it('fails liveness once a stopped consumer has not rejoined within the grace window', async () => {
+      const client = await connected();
+      const t0 = Date.now();
+
+      emit('consumer.stop');
+
+      expect(client.isConsumerAlive(t0 + GRACE_MS)).toBe(false);
+    });
+
+    it('does not recover from a non-restartable crash on a later group join', async () => {
+      const client = await connected();
+
+      emit('consumer.crash', { error: new Error('fatal'), restart: false });
+      emit('consumer.group_join');
+
+      expect(client.isConsumerAlive()).toBe(false);
+    });
+
+    it('fails liveness when marked failed, e.g. after a startup failure nothing retries', () => {
+      const client = new KafkaClient(config, logger, buildMetrics());
+
+      client.markFailed('failed at startup');
+
+      expect(client.isConsumerAlive()).toBe(false);
+      expect(logger.error).toHaveBeenCalledWith('Kafka consumer failed at startup', undefined, {
+        serviceOperation: 'KafkaClient.consumerState',
+      });
+    });
+
+    it('ignores the stop and disconnect its own shutdown causes', async () => {
+      mockConsumer.disconnect.mockResolvedValue(undefined);
+      mockAdmin.disconnect.mockResolvedValue(undefined);
+      const client = await connected();
+      const t0 = Date.now();
+
+      await client.disconnect();
+      emit('consumer.stop');
+      emit('consumer.disconnect');
+
+      expect(client.isConsumerAlive(t0 + GRACE_MS * 10)).toBe(true);
     });
   });
 });

@@ -16,6 +16,14 @@ const NEXT_OFFSET = 1n;
 const NO_COMMITTED_OFFSET = '-1';
 const NO_LAG = 0;
 
+/**
+ * How long the consumer may stay stopped outside a shutdown before liveness fails. kafkajs
+ * disconnects (STOP, DISCONNECT) before emitting CRASH even when it restarts the consumer
+ * itself after a retriable error, so a brief stop is normal; one that outlasts this window is
+ * a consumer that is not coming back without a process restart.
+ */
+const CONSUMER_STOPPED_GRACE_MS = 60_000;
+
 /** The array case is not something this topic has ever produced - handled defensively by taking the first entry rather than left to throw. */
 function headerToString(value: Buffer | string | Array<Buffer | string> | undefined): string | undefined {
   if (value === undefined) return undefined;
@@ -35,6 +43,9 @@ export class KafkaClient implements KafkaConnection {
   private readonly lagPollIntervalMs: number;
   private readonly partitionsConsumedConcurrently: number;
   private connected = false;
+  private shuttingDown = false;
+  private stoppedSince?: number;
+  private failed = false;
   private lagPollTimer?: ReturnType<typeof setInterval>;
 
   constructor(config: KafkaConfig, logger: Logger, metrics: Metrics) {
@@ -55,6 +66,50 @@ export class KafkaClient implements KafkaConnection {
       sessionTimeout: config.sessionTimeoutMs,
     } satisfies ConsumerConfig);
     this.admin = this.kafka.admin();
+    this.watchConsumerState();
+  }
+
+  private watchConsumerState(): void {
+    const { CRASH, STOP, DISCONNECT, GROUP_JOIN } = this.consumer.events;
+    this.consumer.on(GROUP_JOIN, () => {
+      if (this.stoppedSince !== undefined && !this.failed) {
+        this.logger.log('Kafka consumer rejoined its group', { serviceOperation: 'KafkaClient.consumerState' });
+      }
+      if (!this.failed) this.stoppedSince = undefined;
+    });
+    this.consumer.on(STOP, () => {
+      this.markStopped('stopped');
+    });
+    this.consumer.on(DISCONNECT, () => {
+      this.markStopped('disconnected');
+    });
+    this.consumer.on(CRASH, (event) => {
+      const { error, restart } = event.payload;
+      if (restart) {
+        this.markStopped(`crashed, kafkajs restarting it: ${error.message}`);
+      } else {
+        this.markFailed(`crashed and will not restart: ${error.message}`);
+      }
+    });
+  }
+
+  private markStopped(reason: string): void {
+    if (this.shuttingDown) return;
+    this.stoppedSince ??= Date.now();
+    this.logger.warn(`Kafka consumer ${reason}`, { serviceOperation: 'KafkaClient.consumerState' });
+  }
+
+  /** The consumer will not consume again in this process; liveness fails so the orchestrator restarts it. */
+  markFailed(reason: string): void {
+    if (this.shuttingDown) return;
+    this.failed = true;
+    this.stoppedSince ??= Date.now();
+    this.logger.error(`Kafka consumer ${reason}`, undefined, { serviceOperation: 'KafkaClient.consumerState' });
+  }
+
+  isConsumerAlive(now: number = Date.now()): boolean {
+    if (this.failed) return false;
+    return this.stoppedSince === undefined || now - this.stoppedSince < CONSUMER_STOPPED_GRACE_MS;
   }
 
   async connect(): Promise<void> {
@@ -72,6 +127,7 @@ export class KafkaClient implements KafkaConnection {
   }
 
   async disconnect(): Promise<void> {
+    this.shuttingDown = true;
     if (this.lagPollTimer !== undefined) {
       clearInterval(this.lagPollTimer);
       this.lagPollTimer = undefined;
@@ -83,7 +139,7 @@ export class KafkaClient implements KafkaConnection {
   }
 
   isConnected(): boolean {
-    return this.connected;
+    return this.connected && this.stoppedSince === undefined && !this.failed;
   }
 
   async subscribe(): Promise<void> {
