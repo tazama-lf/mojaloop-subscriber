@@ -3,6 +3,7 @@ import {
   buildLiveness,
   buildReadiness,
   createHealthProvider,
+  resolveKafkaLiveness,
   resolveKafkaReadiness,
   resolvePiiSecretReadiness,
 } from '../src/services/health.service';
@@ -32,9 +33,31 @@ describe('resolvePiiSecretReadiness', () => {
   });
 });
 
+describe('resolveKafkaLiveness', () => {
+  it('reports DISABLED when the consumer is switched off, whatever its state', () => {
+    expect(resolveKafkaLiveness(false, false)).toBe('DISABLED');
+  });
+
+  it('reports RUNNING while the consumer is alive', () => {
+    expect(resolveKafkaLiveness(true, true)).toBe('RUNNING');
+  });
+
+  it('reports STOPPED once the consumer has stopped for good', () => {
+    expect(resolveKafkaLiveness(true, false)).toBe('STOPPED');
+  });
+});
+
 describe('buildLiveness', () => {
-  it('reports UP for the named service', () => {
-    expect(buildLiveness('cch-mla')).toEqual({ status: 'UP', service: 'cch-mla' });
+  it('reports UP while the consumer runs', () => {
+    expect(buildLiveness('cch-mla', 'RUNNING')).toEqual({ status: 'UP', service: 'cch-mla', kafka: 'RUNNING' });
+  });
+
+  it('reports UP with the consumer deliberately disabled', () => {
+    expect(buildLiveness('cch-mla', 'DISABLED')).toEqual({ status: 'UP', service: 'cch-mla', kafka: 'DISABLED' });
+  });
+
+  it('reports DOWN once the consumer has stopped, so the orchestrator restarts the process (CCH UAT round 5 D4)', () => {
+    expect(buildLiveness('cch-mla', 'STOPPED')).toEqual({ status: 'DOWN', service: 'cch-mla', kafka: 'STOPPED' });
   });
 });
 
@@ -68,10 +91,12 @@ describe('createHealthProvider', () => {
   it('re-reads consumer and secret state on every readiness call rather than capturing it once', () => {
     let connected = false;
     let secretLoaded = false;
+    let alive = true;
     const provider = createHealthProvider(
       'cch-mla',
       () => resolveKafkaReadiness(true, connected),
       () => resolvePiiSecretReadiness(secretLoaded),
+      () => resolveKafkaLiveness(true, alive),
     );
 
     expect(provider.readiness().status).toBe('DOWN');
@@ -81,6 +106,9 @@ describe('createHealthProvider', () => {
 
     secretLoaded = true;
     expect(provider.readiness().status).toBe('UP');
-    expect(provider.liveness()).toEqual({ status: 'UP', service: 'cch-mla' });
+    expect(provider.liveness()).toEqual({ status: 'UP', service: 'cch-mla', kafka: 'RUNNING' });
+
+    alive = false;
+    expect(provider.liveness().status).toBe('DOWN');
   });
 });

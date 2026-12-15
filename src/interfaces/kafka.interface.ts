@@ -22,6 +22,12 @@ export interface KafkaConnection {
   disconnect: () => Promise<void>;
   isConnected: () => boolean;
 
+  /** False once the consumer crashed without a kafkajs restart, failed at startup, or stayed stopped past the grace window. Drives `/health/live`. */
+  isConsumerAlive: () => boolean;
+
+  /** Records that the consumer will not consume again in this process (e.g. connect/subscribe/run failed at startup). */
+  markFailed: (reason: string) => void;
+
   /** Joins the audit topic under the dedicated consumer group. */
   subscribe: () => Promise<void>;
 

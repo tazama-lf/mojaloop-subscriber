@@ -19,8 +19,8 @@ spec:
         - name: cch-mla-registry
       containers:
         - name: cch-mla
-          # Tag :1e7610e for reference; the digest below is the actual pin.
-          image: "ghcr.io/psl-izyane-cch-frms/cch-mla@sha256:09071231d50cc555379606f92f25206c39eccde2b0b779b9e08af7702d376177"
+          # Tag :61a19c3 for reference; the digest below is the actual pin.
+          image: "ghcr.io/psl-izyane-cch-frms/cch-mla@sha256:20645fb9976dc0b3878c64bd4a7be2ddf1cedc22fd5592f0de91ecaf69a5e0b2"
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 3001
@@ -46,9 +46,12 @@ spec:
             - name: PII_SECRET_PATH
               value: /secrets/pii-secret/secret
           livenessProbe:
+            # DOWN once the Kafka consumer has stopped for good (crash without restart, startup
+            # failure, or stopped past a 60s grace). Three failures restart the pod in ~45s.
             httpGet: { path: /health/live, port: 3001 }
             initialDelaySeconds: 5
             periodSeconds: 15
+            failureThreshold: 3
           readinessProbe:
             # Reflects Kafka connectivity and PII secret load only - never PPA.
             # A downstream PPA outage must not pull a healthy replica out of rotation.

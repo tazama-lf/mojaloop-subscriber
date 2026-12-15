@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { FastifyInstance } from 'fastify';
 import { createHttpServer } from '../src/clients/fastify.client';
-import type { HealthProvider, ReadinessReport } from '../src/interfaces/health.interface';
+import type { HealthProvider, LivenessReport, ReadinessReport } from '../src/interfaces/health.interface';
 import type { Metrics } from '../src/interfaces/metrics.interface';
 
 /**
@@ -12,8 +12,10 @@ import type { Metrics } from '../src/interfaces/metrics.interface';
  * registry (`metrics.client.test.ts` is that adapter's own suite).
  */
 
-const providerReporting = (readiness: ReadinessReport): HealthProvider => ({
-  liveness: () => ({ status: 'UP', service: 'cch-mla' }),
+const LIVE: LivenessReport = { status: 'UP', service: 'cch-mla', kafka: 'RUNNING' };
+
+const providerReporting = (readiness: ReadinessReport, liveness: LivenessReport = LIVE): HealthProvider => ({
+  liveness: () => liveness,
   readiness: () => readiness,
 });
 
@@ -43,13 +45,26 @@ describe('health endpoints', () => {
     await server.close();
   });
 
-  it('serves liveness as 200 regardless of consumer state', async () => {
+  it('serves liveness as 200 while the consumer runs, even when readiness is DOWN', async () => {
     server = createHttpServer(providerReporting({ status: 'DOWN', service: 'cch-mla', kafka: 'DOWN', piiSecret: 'UP' }), buildMetrics());
 
     const response = await server.inject({ method: 'GET', url: '/health/live' });
 
     expect(response.statusCode).toBe(200);
-    expect(response.json()).toEqual({ status: 'UP', service: 'cch-mla' });
+    expect(response.json()).toEqual(LIVE);
+  });
+
+  it('serves liveness as 503 once the consumer has stopped, so the orchestrator restarts the pod (CCH UAT round 5 D4)', async () => {
+    const stopped: LivenessReport = { status: 'DOWN', service: 'cch-mla', kafka: 'STOPPED' };
+    server = createHttpServer(
+      providerReporting({ status: 'DOWN', service: 'cch-mla', kafka: 'DOWN', piiSecret: 'UP' }, stopped),
+      buildMetrics(),
+    );
+
+    const response = await server.inject({ method: 'GET', url: '/health/live' });
+
+    expect(response.statusCode).toBe(503);
+    expect(response.json()).toEqual(stopped);
   });
 
   it('serves readiness as 200 when the report is UP', async () => {
