@@ -69,6 +69,7 @@ const buildMetrics = (): jest.Mocked<Metrics> => ({
   setConsumerLag: jest.fn(),
   observeAckLatencyMs: jest.fn(),
   incrementAlert: jest.fn(),
+  incrementAlertDropped: jest.fn(),
   render: jest.fn(),
 });
 /** Phase 6's fourth checklist item (`plan.md` §9) - the `Alert` port fake, same role as `buildLogger`/`buildMetrics` above; real sink behaviour (the metrics counter, the optional webhook) is `alert.client.test.ts`'s own job. */
@@ -458,7 +459,7 @@ describe('createIngestionHandler - the PPA delivery gate for a forwarded record 
     expect(kafka.pause).not.toHaveBeenCalled();
   });
 
-  it('on a client-error (4xx): logs the full envelope, raises a rejection alert without the full envelope, advances immediately, never pauses or retries (US-MLA-07 AC; plan.md §9 checklist item 4)', async () => {
+  it('on a client-error (4xx): logs the rejected envelope with its PII fields masked, raises a rejection alert without any part of the body, advances immediately, never pauses or retries (US-MLA-07 AC; plan.md §9 checklist item 4)', async () => {
     const kafka = buildKafka();
     const logger = buildLogger();
     const alert = buildAlert();
@@ -471,16 +472,25 @@ describe('createIngestionHandler - the PPA delivery gate for a forwarded record 
     expect(ppaClient.deliver).toHaveBeenCalledTimes(1);
     expect(kafka.advance).toHaveBeenCalledWith(2, '76316');
     expect(kafka.pause).not.toHaveBeenCalled();
+    const [deliveredEnvelope] = ppaClient.deliver.mock.calls[0] as [{ body: Record<string, unknown> }];
     const [message] = logger.error.mock.calls[0] as [string];
     expect(message).toContain('HTTP 400');
     expect(message).toContain('permanent, advancing');
-    // "the full envelope" (US-MLA-07's own AC wording) - not just its id/eventType: the
-    // serialized envelope's own body, distinct from anything a summary log line would include.
+    // The logged shape is still the rejected envelope - id, eventType, and every non-PII body
+    // field - so an operator can diagnose the rejection without any of it being cleartext PII.
     expect(message).toContain('"eventType":"QUOTE"');
     expect(message).toContain('"body":{');
-    // N7 / this codebase's own extension of it to the alert sink (`logPpaPermanentRejection`'s
-    // comment): the alert carries the identifying fields only, never the full serialized envelope
-    // the log line above carries.
+    // Whatever real party identity/name the pipeline actually built into this envelope must never
+    // appear in the log line verbatim - only its masked replacement.
+    const deliveredBody = JSON.stringify(deliveredEnvelope.body);
+    if (deliveredBody.includes('personalInfo')) expect(message).toContain('<redacted personalInfo>');
+    const payerIdentifier = (deliveredEnvelope.body.payer as Record<string, unknown> | undefined)?.partyIdInfo as
+      Record<string, unknown> | undefined;
+    if (typeof payerIdentifier?.partyIdentifier === 'string' && !payerIdentifier.partyIdentifier.startsWith('tkn_')) {
+      expect(message).not.toContain(payerIdentifier.partyIdentifier);
+    }
+    // N7's alert-sink extension: the alert carries the identifying fields only, never any part of
+    // the body - masked or not.
     expect(alert.raiseRejectionAlert).toHaveBeenCalledTimes(1);
     const [alertMessage, alertContext] = alert.raiseRejectionAlert.mock.calls[0] as [string, unknown];
     expect(alertMessage).toContain('HTTP 400');

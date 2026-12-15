@@ -26,8 +26,10 @@ class FakeRequest extends EventEmitter {
   end = jest.fn();
 }
 
-/** A `net.Socket`/`tls.TLSSocket` double - just enough to emit `'connect'` and `'secureConnect'` at whatever point a given scenario needs. */
-class FakeSocket extends EventEmitter {}
+/** A `net.Socket`/`tls.TLSSocket` double - just enough to emit `'connect'`/`'secureConnect'` and carry `connecting`, matching Node's own real socket, which starts `connecting: true` until its `'connect'` event fires. */
+class FakeSocket extends EventEmitter {
+  connecting = true;
+}
 
 interface FakeResponse extends EventEmitter {
   statusCode: number;
@@ -61,6 +63,8 @@ const withSocketLifecycle = (req: FakeRequest, ...socketEvents: string[]): void 
   req.write.mockImplementation(() => {
     req.emit('socket', socket);
     process.nextTick(() => {
+      // Node's own socket flips `connecting` to false at the moment 'connect' fires, before listeners run.
+      if (socketEvents.includes('connect')) socket.connecting = false;
       socketEvents.forEach((event) => socket.emit(event));
     });
   });
@@ -91,7 +95,7 @@ const buildLogger = (): jest.Mocked<Logger> => ({ log: jest.fn(), warn: jest.fn(
 
 const CONFIG: Pick<
   Configuration['ppa'],
-  'baseUrl' | 'healthBaseUrl' | 'timeoutMs' | 'mtlsDisabled' | 'clientCertPath' | 'clientKeyPath' | 'caCertPath'
+  'baseUrl' | 'healthBaseUrl' | 'timeoutMs' | 'mtlsDisabled' | 'clientCertPath' | 'clientKeyPath' | 'caCertPath' | 'maxSockets'
 > = {
   baseUrl: 'https://ppa.internal:4443',
   // Defaults to baseUrl (qa-review-findings.md F-05) - the same host, over https, so probeReady's tests below
@@ -102,6 +106,7 @@ const CONFIG: Pick<
   clientCertPath: '/certs/client.crt',
   clientKeyPath: '/certs/client.key',
   caCertPath: '/certs/ca.crt',
+  maxSockets: 32,
 };
 
 /**
@@ -147,6 +152,70 @@ describe('HttpsPpaClient - the PpaClient port (US-MLA-06)', () => {
     expect(fsModule.readFileSync).toHaveBeenCalledWith('/certs/client.key');
     expect(fsModule.readFileSync).toHaveBeenCalledWith('/certs/client.crt');
     expect(fsModule.readFileSync).toHaveBeenCalledWith('/certs/ca.crt');
+  });
+
+  describe('connection reuse and TLS policy', () => {
+    it('builds one https.Agent at construction, with keep-alive, the configured socket ceiling, TLS 1.2 minimum, and explicit certificate validation', () => {
+      new HttpsPpaClient(CONFIG, buildLogger());
+
+      expect(https.Agent).toHaveBeenCalledWith(
+        expect.objectContaining({ keepAlive: true, maxSockets: 32, minVersion: 'TLSv1.2', rejectUnauthorized: true }),
+      );
+    });
+
+    it('reuses the same agent across multiple deliver calls, rather than building a new one per call', async () => {
+      const req1 = new FakeRequest();
+      respondWith(req1, 200);
+      const req2 = new FakeRequest();
+      respondWith(req2, 200);
+      (https.request as jest.Mock).mockReturnValueOnce(req1).mockReturnValueOnce(req2);
+      const client = new HttpsPpaClient(CONFIG, buildLogger());
+      const agentConstructionCalls = (https.Agent as unknown as jest.Mock).mock.calls.length;
+
+      await client.deliver(buildEnvelope());
+      await client.deliver(buildEnvelope());
+
+      expect((https.Agent as unknown as jest.Mock).mock.calls.length).toBe(agentConstructionCalls);
+      const [firstCallOptions] = (https.request as jest.Mock).mock.calls[0] as [Record<string, unknown>];
+      const [secondCallOptions] = (https.request as jest.Mock).mock.calls[1] as [Record<string, unknown>];
+      expect(firstCallOptions.agent).toBe(secondCallOptions.agent);
+    });
+
+    it('passes no key/cert/ca directly on the per-call request options - they live on the agent instead', async () => {
+      const req = new FakeRequest();
+      respondWith(req, 200);
+      (https.request as jest.Mock).mockReturnValue(req);
+
+      await new HttpsPpaClient(CONFIG, buildLogger()).deliver(buildEnvelope());
+
+      const options = (https.request as jest.Mock).mock.calls[0]?.[0] as Record<string, unknown>;
+      expect(options.key).toBeUndefined();
+      expect(options.cert).toBeUndefined();
+      expect(options.ca).toBeUndefined();
+      expect(options.agent).toBeDefined();
+    });
+
+    it('treats a keep-alive socket handed back from the pool as already connected, so a mid-request failure on it still classifies as a TLS failure rather than a fresh network error', async () => {
+      const req = new FakeRequest();
+      (https.request as jest.Mock).mockReturnValue(req);
+      const reusedSocket = new FakeSocket() as unknown as { connecting: boolean };
+      reusedSocket.connecting = false;
+      req.end.mockImplementation(() => {
+        req.emit('socket', reusedSocket);
+        process.nextTick(() => req.emit('error', Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' })));
+      });
+
+      const result = await new HttpsPpaClient(CONFIG, buildLogger()).deliver(buildEnvelope());
+
+      expect(result).toEqual({ outcome: 'tls-handshake-failure', reason: 'socket hang up' });
+    });
+
+    it('uses plain http.Agent (no TLS policy) when mtlsDisabled is true, and reuses it for both delivery and health probes', () => {
+      new HttpsPpaClient({ ...CONFIG, mtlsDisabled: true }, buildLogger());
+
+      expect(https.Agent).not.toHaveBeenCalled();
+      expect(http.Agent).toHaveBeenCalledWith(expect.objectContaining({ keepAlive: true, maxSockets: 32 }));
+    });
   });
 
   describe('PPA_MTLS_DISABLED (dev-only plain-HTTP delivery)', () => {
@@ -209,6 +278,63 @@ describe('HttpsPpaClient - the PpaClient port (US-MLA-06)', () => {
 
     expect(https.request).toHaveBeenCalledWith(expect.objectContaining({ path }));
     expect(req.write).toHaveBeenCalledWith(JSON.stringify(buildEnvelope(eventType)));
+  });
+
+  describe('a path prefix on PPA_BASE_URL', () => {
+    it('is prepended to the routed endpoint path, not dropped', async () => {
+      const req = new FakeRequest();
+      respondWith(req, 200);
+      (https.request as jest.Mock).mockReturnValue(req);
+      const prefixedConfig = { ...CONFIG, baseUrl: 'https://ppa.internal:4443/mla/v1' };
+
+      await new HttpsPpaClient(prefixedConfig, buildLogger()).deliver(buildEnvelope('QUOTE'));
+
+      expect(https.request).toHaveBeenCalledWith(expect.objectContaining({ path: '/mla/v1/QUOTES' }));
+    });
+
+    it('strips a trailing slash rather than producing a doubled slash', async () => {
+      const req = new FakeRequest();
+      respondWith(req, 200);
+      (https.request as jest.Mock).mockReturnValue(req);
+      const prefixedConfig = { ...CONFIG, baseUrl: 'https://ppa.internal:4443/mla/v1/' };
+
+      await new HttpsPpaClient(prefixedConfig, buildLogger()).deliver(buildEnvelope('QUOTE'));
+
+      expect(https.request).toHaveBeenCalledWith(expect.objectContaining({ path: '/mla/v1/QUOTES' }));
+    });
+
+    it('is absent from the routed path when baseUrl carries no path at all', async () => {
+      const req = new FakeRequest();
+      respondWith(req, 200);
+      (https.request as jest.Mock).mockReturnValue(req);
+
+      await new HttpsPpaClient(CONFIG, buildLogger()).deliver(buildEnvelope('QUOTE'));
+
+      expect(https.request).toHaveBeenCalledWith(expect.objectContaining({ path: '/QUOTES' }));
+    });
+
+    it('is also prepended to the health probe path, independently of the delivery base path', async () => {
+      const req = new FakeRequest();
+      respondWith(req, 200);
+      (https.request as jest.Mock).mockReturnValue(req);
+      const prefixedConfig = { ...CONFIG, baseUrl: 'https://ppa.internal:4443/mla/v1', healthBaseUrl: 'https://ppa.internal:4443/ops' };
+
+      await new HttpsPpaClient(prefixedConfig, buildLogger()).probeReady();
+
+      expect(https.request).toHaveBeenCalledWith(expect.objectContaining({ path: '/ops/health/ready' }));
+    });
+
+    it.each(['?a=b', '#fragment'])('rejects a baseUrl carrying %s at construction, before any request is made', (suffix) => {
+      const config = { ...CONFIG, baseUrl: `https://ppa.internal:4443/mla/v1${suffix}` };
+
+      expect(() => new HttpsPpaClient(config, buildLogger())).toThrow(/query string or fragment/);
+    });
+
+    it.each(['?a=b', '#fragment'])('rejects a healthBaseUrl carrying %s at construction too', (suffix) => {
+      const config = { ...CONFIG, healthBaseUrl: `https://ppa.internal:4443/ops${suffix}` };
+
+      expect(() => new HttpsPpaClient(config, buildLogger())).toThrow(/query string or fragment/);
+    });
   });
 
   it('classifies HTTP 200 as success', async () => {
@@ -402,7 +528,12 @@ describe('HttpsPpaClient - the PpaClient port (US-MLA-06)', () => {
       const options = (https.request as jest.Mock).mock.calls[0]?.[0] as Record<string, unknown>;
       expect(options.key).toBeUndefined();
       expect(options.cert).toBeUndefined();
-      expect(options.ca).toBeDefined(); // server verification only
+      // The health agent (constructed separately from the delivery agent) carries the CA for server
+      // verification only - no client key/cert, since GET health endpoints don't require mTLS.
+      const healthAgentOptions = (https.Agent as unknown as jest.Mock).mock.calls[1]?.[0] as Record<string, unknown>;
+      expect(healthAgentOptions.key).toBeUndefined();
+      expect(healthAgentOptions.cert).toBeUndefined();
+      expect(healthAgentOptions.ca).toBeDefined();
       expect(req.write).not.toHaveBeenCalled();
     });
 

@@ -12,6 +12,19 @@ type EachMessageCallback = (payload: {
   heartbeat: () => Promise<void>;
 }) => Promise<void>;
 
+/** kafkajs's own real event-name constants (node_modules/kafkajs/types/index.d.ts) - matched exactly, not arbitrary test strings, since `kafka.client.ts` destructures these off `consumer.events` at construction time. */
+const CONSUMER_EVENTS = {
+  CONNECT: 'consumer.connect',
+  DISCONNECT: 'consumer.disconnect',
+  CRASH: 'consumer.crash',
+} as const;
+
+/** A minimal real event emitter, not a jest.fn() stand-in - `kafka.client.ts` registers one listener per event at construction and this must actually invoke it, the same way kafkajs's own EventEmitter-backed `on`/emit does. */
+const consumerListeners = new Map<string, Array<(event: { payload?: unknown }) => void>>();
+const emitConsumerEvent = (eventName: string, event: { payload?: unknown } = {}): void => {
+  for (const listener of consumerListeners.get(eventName) ?? []) listener(event);
+};
+
 const mockConsumer = {
   connect: jest.fn<Promise<void>, []>(),
   disconnect: jest.fn<Promise<void>, []>(),
@@ -82,12 +95,14 @@ const buildMetrics = (): jest.Mocked<Metrics> => ({
   setConsumerLag: jest.fn(),
   observeAckLatencyMs: jest.fn(),
   incrementAlert: jest.fn(),
+  incrementAlertDropped: jest.fn(),
   render: jest.fn(),
 });
 
-/** Every `connect()`-calling test starts the real (fake-timer-driven) lag-poll interval - swept up here so no test leaks a pending timer into the next one. */
+/** Every `connect()`-calling test starts the real (fake-timer-driven) lag-poll interval - swept up here so no test leaks a pending timer into the next one. Listeners are per-KafkaClient-instance in the real consumer.on() contract, so the fake registry is cleared too - otherwise a later test's `new KafkaClient(...)` would pile its listeners on top of an earlier instance's, and emitting would fire both. */
 beforeEach(() => {
   jest.useFakeTimers();
+  consumerListeners.clear();
 });
 afterEach(() => {
   jest.useRealTimers();
@@ -105,12 +120,14 @@ describe('KafkaClient', () => {
     expect(new KafkaClient(config, logger, buildMetrics()).isConnected()).toBe(false);
   });
 
-  it('reports connected once the broker connection succeeds', async () => {
+  it('reports connected once kafkajs itself emits CONNECT, not merely once connect() resolves', async () => {
     mockConsumer.connect.mockResolvedValue(undefined);
     mockAdmin.connect.mockResolvedValue(undefined);
     const client = new KafkaClient(config, logger, buildMetrics());
 
     await client.connect();
+    expect(client.isConnected()).toBe(false); // connect() resolving is not itself the signal - the CONNECT event is.
+    emitConsumerEvent(CONSUMER_EVENTS.CONNECT);
 
     expect(mockConsumer.connect).toHaveBeenCalledTimes(1);
     expect(client.isConnected()).toBe(true);
@@ -125,20 +142,59 @@ describe('KafkaClient', () => {
     expect(client.isConnected()).toBe(false);
   });
 
-  it('reports disconnected after disconnecting', async () => {
+  it('reports disconnected once kafkajs itself emits DISCONNECT, not merely once disconnect() resolves', async () => {
     mockConsumer.connect.mockResolvedValue(undefined);
     mockAdmin.connect.mockResolvedValue(undefined);
     mockConsumer.disconnect.mockResolvedValue(undefined);
     mockAdmin.disconnect.mockResolvedValue(undefined);
     const client = new KafkaClient(config, logger, buildMetrics());
     await client.connect();
+    emitConsumerEvent(CONSUMER_EVENTS.CONNECT);
 
     await client.disconnect();
+    emitConsumerEvent(CONSUMER_EVENTS.DISCONNECT);
 
     expect(mockConsumer.disconnect).toHaveBeenCalledTimes(1);
     expect(mockAdmin.disconnect).toHaveBeenCalledTimes(1);
     expect(client.isConnected()).toBe(false);
     expect(logger.log).toHaveBeenCalledWith('Kafka consumer disconnected', { serviceOperation: 'KafkaClient.disconnect' });
+  });
+
+  it('flips to disconnected on a broker-initiated DISCONNECT mid-session, with neither connect() nor disconnect() called again', async () => {
+    mockConsumer.connect.mockResolvedValue(undefined);
+    mockAdmin.connect.mockResolvedValue(undefined);
+    const client = new KafkaClient(config, logger, buildMetrics());
+    await client.connect();
+    emitConsumerEvent(CONSUMER_EVENTS.CONNECT);
+    expect(client.isConnected()).toBe(true);
+
+    emitConsumerEvent(CONSUMER_EVENTS.DISCONNECT);
+
+    expect(client.isConnected()).toBe(false);
+    expect(mockConsumer.disconnect).not.toHaveBeenCalled();
+  });
+
+  it('flips to disconnected and logs on CRASH, distinctly from a clean DISCONNECT', async () => {
+    mockConsumer.connect.mockResolvedValue(undefined);
+    mockAdmin.connect.mockResolvedValue(undefined);
+    const client = new KafkaClient(config, logger, buildMetrics());
+    await client.connect();
+    emitConsumerEvent(CONSUMER_EVENTS.CONNECT);
+    const crashError = new Error('heartbeat failed');
+
+    emitConsumerEvent(CONSUMER_EVENTS.CRASH, { payload: { error: crashError, groupId: 'cch-mla-dedicated', restart: true } });
+
+    expect(client.isConnected()).toBe(false);
+    expect(logger.error).toHaveBeenCalledWith('Kafka consumer crashed', crashError, { serviceOperation: 'KafkaClient.crash' });
+  });
+
+  it('registers its CONNECT/DISCONNECT/CRASH listeners once, at construction, not once per connect() call', () => {
+    mockConsumer.on.mockClear();
+
+    new KafkaClient(config, logger, buildMetrics());
+
+    const registeredEvents = mockConsumer.on.mock.calls.map(([eventName]) => eventName);
+    expect(registeredEvents).toEqual([CONSUMER_EVENTS.CONNECT, CONSUMER_EVENTS.DISCONNECT, CONSUMER_EVENTS.CRASH]);
   });
 
   describe('subscribe', () => {

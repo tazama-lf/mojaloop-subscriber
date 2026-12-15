@@ -39,6 +39,8 @@ export interface PpaConfig {
   clientKeyPath: string;
   /** The CA certificate MLA trusts PPA's server certificate against. Not required when `mtlsDisabled` is true. */
   caCertPath: string;
+  /** Upper bound on concurrent keep-alive connections to PPA from this instance. */
+  maxSockets: number;
 }
 
 /** Loaded once at service start from a securely mounted location - one file, restart to change. */
@@ -58,6 +60,10 @@ export interface PiiConfig {
 export interface AlertConfig {
   webhookUrl?: string;
   webhookTimeoutMs: number;
+  /** Concurrent webhook POSTs this instance holds open at once. Beyond it, a new alert is dropped rather than queued - the webhook is best-effort, not the system of record. */
+  webhookMaxInFlight: number;
+  /** Coalescing window for an alert type that fires once per attempt (tokenization-failure) rather than once per record - the first occurrence sends immediately, later ones in the window are folded into one summary POST at window end. */
+  webhookCoalesceMs: number;
 }
 
 export interface Configuration {

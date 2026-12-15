@@ -77,6 +77,7 @@ describe('loadConfiguration', () => {
         clientCertPath: 'tools/ppa-stub/certs/client.crt',
         clientKeyPath: 'tools/ppa-stub/certs/client.key',
         caCertPath: 'tools/ppa-stub/certs/ca.crt',
+        maxSockets: 32,
       });
     });
 
@@ -120,7 +121,12 @@ describe('loadConfiguration', () => {
     });
 
     it("defaults the alert sink to metrics-only - no webhook URL, per plan.md §9's own Blocked note that R-37 (destination/routing) is still open with CCH", () => {
-      expect(loadConfiguration(minimalSecurityConfig).alert).toEqual({ webhookUrl: undefined, webhookTimeoutMs: 3000 });
+      expect(loadConfiguration(minimalSecurityConfig).alert).toEqual({
+        webhookUrl: undefined,
+        webhookTimeoutMs: 3000,
+        webhookMaxInFlight: 8,
+        webhookCoalesceMs: 10_000,
+      });
     });
   });
 
@@ -132,7 +138,24 @@ describe('loadConfiguration', () => {
         ALERT_WEBHOOK_TIMEOUT_MS: '5000',
       });
 
-      expect(config.alert).toEqual({ webhookUrl: 'https://alerts.example/hooks/cch-mla', webhookTimeoutMs: 5000 });
+      expect(config.alert).toEqual({
+        webhookUrl: 'https://alerts.example/hooks/cch-mla',
+        webhookTimeoutMs: 5000,
+        webhookMaxInFlight: 8,
+        webhookCoalesceMs: 10_000,
+      });
+    });
+
+    it('reads a configured in-flight cap and coalesce window', () => {
+      const config = loadConfiguration({
+        ...minimalSecurityConfig,
+        ALERT_WEBHOOK_URL: 'https://alerts.example/hooks/cch-mla',
+        ALERT_WEBHOOK_MAX_IN_FLIGHT: '20',
+        ALERT_WEBHOOK_COALESCE_MS: '30000',
+      });
+
+      expect(config.alert.webhookMaxInFlight).toBe(20);
+      expect(config.alert.webhookCoalesceMs).toBe(30_000);
     });
   });
 
@@ -171,6 +194,7 @@ describe('loadConfiguration', () => {
         PII_REPROBE_INTERVAL_MS: '15000',
         KAFKA_LAG_POLL_INTERVAL_MS: '5000',
         KAFKA_PARTITIONS_CONSUMED_CONCURRENTLY: '8',
+        PPA_MAX_SOCKETS: '64',
       });
 
       expect(config.functionName).toBe('mla-one');
@@ -195,6 +219,7 @@ describe('loadConfiguration', () => {
       expect(config.ppa.clientCertPath).toBe('/mnt/ppa-mtls/client.crt');
       expect(config.ppa.clientKeyPath).toBe('/mnt/ppa-mtls/client.key');
       expect(config.ppa.caCertPath).toBe('/mnt/ppa-mtls/ca.crt');
+      expect(config.ppa.maxSockets).toBe(64);
       expect(config.pii.secretPath).toBe('/mnt/secrets/pii.key');
       expect(config.pii.maxRetries).toBe(4);
       expect(config.pii.retryBaseMs).toBe(500);
@@ -333,10 +358,17 @@ describe('loadConfiguration', () => {
       ['PPA_TIMEOUT_MS', '60001', 'between 100 and 60000'],
       ['ALERT_WEBHOOK_TIMEOUT_MS', '-5', 'between 100 and 30000'], // finding's own example
       ['ALERT_WEBHOOK_TIMEOUT_MS', '30001', 'between 100 and 30000'],
+      ['ALERT_WEBHOOK_MAX_IN_FLIGHT', '0', 'between 1 and 100'],
+      ['ALERT_WEBHOOK_MAX_IN_FLIGHT', '101', 'between 1 and 100'],
+      ['ALERT_WEBHOOK_COALESCE_MS', '999', 'between 1000 and 300000'],
+      ['ALERT_WEBHOOK_COALESCE_MS', '300001', 'between 1000 and 300000'],
       ['KAFKA_SESSION_TIMEOUT_MS', '5999', 'between 6000 and 3600000'],
       ['KAFKA_SESSION_TIMEOUT_MS', '3600001', 'between 6000 and 3600000'],
       ['KAFKA_PARTITIONS_CONSUMED_CONCURRENTLY', '0', 'between 1 and 64'], // qa-review-findings.md F-08
       ['KAFKA_PARTITIONS_CONSUMED_CONCURRENTLY', '65', 'between 1 and 64'],
+      ['PPA_MAX_SOCKETS', '0', 'between 1 and 256'],
+      ['PPA_MAX_SOCKETS', '257', 'between 1 and 256'],
+      ['PPA_MAX_SOCKETS', '10.5', 'an integer between 1 and 256'],
     ])('rejects %s=%s naming the variable and its bound', (name, value, messageFragment) => {
       expect(() => loadConfiguration({ ...minimalSecurityConfig, [name]: value })).toThrow(`Environment variable ${name} must be`);
       expect(() => loadConfiguration({ ...minimalSecurityConfig, [name]: value })).toThrow(messageFragment);

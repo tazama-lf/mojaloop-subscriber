@@ -116,4 +116,61 @@ describe('ParkRegistry', () => {
 
     expect(registry.snapshot()).toHaveLength(1);
   });
+
+  it('registerTimer on an unregistered partition is a no-op, not a throw', () => {
+    const registry = new ParkRegistry();
+    expect(() => {
+      registry.registerTimer(
+        9,
+        setTimeout(() => {}, 1000),
+      );
+    }).not.toThrow();
+  });
+
+  it('cancelAll clears every pending timer and empties the registry', () => {
+    jest.useFakeTimers();
+    const registry = new ParkRegistry();
+    const reprobeA = jest.fn();
+    const reprobeB = jest.fn();
+    registry.register(2, { kind: 'pii', correlationId: 'corr-1', reprobeIntervalMs: 20, retrigger: jest.fn() });
+    registry.register(5, { kind: 'ppa', correlationId: 'corr-2', reprobeIntervalMs: 20, retrigger: jest.fn() });
+    registry.registerTimer(2, setTimeout(reprobeA, 20));
+    registry.registerTimer(5, setTimeout(reprobeB, 20));
+
+    registry.cancelAll();
+    jest.advanceTimersByTime(1000);
+
+    expect(reprobeA).not.toHaveBeenCalled();
+    expect(reprobeB).not.toHaveBeenCalled();
+    expect(registry.snapshot()).toEqual([]);
+    expect(jest.getTimerCount()).toBe(0);
+    jest.useRealTimers();
+  });
+
+  it('cancelAll on an empty registry is a no-op, not a throw', () => {
+    const registry = new ParkRegistry();
+    expect(() => {
+      registry.cancelAll();
+    }).not.toThrow();
+  });
+
+  it('registerTimer tracks only the most recently registered handle for a partition - cancelAll only reaches that one', () => {
+    jest.useFakeTimers();
+    const registry = new ParkRegistry();
+    const stale = jest.fn();
+    const current = jest.fn();
+    registry.register(2, { kind: 'pii', correlationId: 'corr-1', reprobeIntervalMs: 20, retrigger: jest.fn() });
+    registry.registerTimer(2, setTimeout(stale, 20));
+    registry.registerTimer(2, setTimeout(current, 20));
+
+    registry.cancelAll();
+    jest.advanceTimersByTime(1000);
+
+    // Real reprobe loops only ever have one timer in flight per partition at a time - a second
+    // registerTimer call happens only once the first one has already fired, so this overwrite
+    // never occurs on a still-pending timer in practice; this test documents that `cancelAll`
+    // is a single-slot cancel, not a history of every timer ever registered for a partition.
+    expect(current).not.toHaveBeenCalled();
+    jest.useRealTimers();
+  });
 });

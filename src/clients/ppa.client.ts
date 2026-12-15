@@ -10,25 +10,40 @@ import type { EventEnvelope } from '../interfaces/event-envelope.interface';
 import type { Logger } from '../interfaces/logger.interface';
 import type { PpaClient, PpaDeliveryResult } from '../interfaces/ppa.interface';
 
+/** A trailing-slash-only path (the default for any URL with no explicit path) carries nothing to prepend. */
+const pathPrefix = (url: URL): string => {
+  if (url.search !== '' || url.hash !== '') {
+    throw new Error(`PPA URL must not contain a query string or fragment: ${url.toString()}`);
+  }
+  return url.pathname === '/' ? '' : url.pathname.replace(/\/+$/, '');
+};
+
+/** TLS 1.2 minimum and certificate validation are enforced explicitly, not left to Node's own defaults - a version or validation policy change upstream must not silently loosen this. */
+const MIN_TLS_VERSION: https.AgentOptions['minVersion'] = 'TLSv1.2';
+
 /**
  * The `PpaClient` port's only implementation.
- * Certs read once at construction - skipped entirely when `mtlsDisabled` (PPA_MTLS_DISABLED).
+ * Certs and the connection agents are built once at construction - skipped entirely when
+ * `mtlsDisabled` (PPA_MTLS_DISABLED) - and reused across every call, avoiding a fresh TLS
+ * handshake per delivery.
  */
 export class HttpsPpaClient implements PpaClient {
   private readonly host: string;
   private readonly port: string;
+  private readonly basePath: string;
   private readonly timeoutMs: number;
-  /** `undefined` exactly when `mtlsDisabled` is set - `deliver()` branches on `mtlsDisabled` itself, never on this being present, so the two can never drift apart. */
-  private readonly tlsOptions?: { readonly key: Buffer; readonly cert: Buffer; readonly ca: Buffer };
   private readonly mtlsDisabled: boolean;
   private readonly logger: Logger;
-  /** A genuinely different destination from `baseUrl`, not just a different path on it - see `probeReady`. */
   private readonly healthUrl: URL;
+  private readonly healthBasePath: string;
+  private readonly agent: http.Agent | https.Agent;
+  /** A separate agent from `agent` - the health probe never presents a client certificate, even when delivery does (`probeReady`'s own doc comment explains why). */
+  private readonly healthAgent: http.Agent | https.Agent;
 
   constructor(
     config: Pick<
       Configuration['ppa'],
-      'baseUrl' | 'healthBaseUrl' | 'timeoutMs' | 'mtlsDisabled' | 'clientCertPath' | 'clientKeyPath' | 'caCertPath'
+      'baseUrl' | 'healthBaseUrl' | 'timeoutMs' | 'mtlsDisabled' | 'clientCertPath' | 'clientKeyPath' | 'caCertPath' | 'maxSockets'
     >,
     logger: Logger,
   ) {
@@ -36,23 +51,41 @@ export class HttpsPpaClient implements PpaClient {
     const url = new URL(config.baseUrl);
     this.host = url.hostname;
     this.port = url.port;
+    this.basePath = pathPrefix(url);
     this.healthUrl = new URL(config.healthBaseUrl);
+    this.healthBasePath = pathPrefix(this.healthUrl);
     this.timeoutMs = config.timeoutMs;
     this.mtlsDisabled = config.mtlsDisabled;
-    this.tlsOptions = config.mtlsDisabled
-      ? undefined
-      : {
-          key: readFileSync(config.clientKeyPath),
-          cert: readFileSync(config.clientCertPath),
-          ca: readFileSync(config.caCertPath),
-        };
+
+    if (config.mtlsDisabled) {
+      this.agent = new http.Agent({ keepAlive: true, maxSockets: config.maxSockets });
+      this.healthAgent = this.agent;
+    } else {
+      const key = readFileSync(config.clientKeyPath);
+      const cert = readFileSync(config.clientCertPath);
+      const ca = readFileSync(config.caCertPath);
+      this.agent = new https.Agent({
+        keepAlive: true,
+        maxSockets: config.maxSockets,
+        minVersion: MIN_TLS_VERSION,
+        rejectUnauthorized: true,
+        key,
+        cert,
+        ca,
+      });
+      this.healthAgent =
+        this.healthUrl.protocol === 'https:'
+          ? new https.Agent({ keepAlive: true, maxSockets: config.maxSockets, minVersion: MIN_TLS_VERSION, rejectUnauthorized: true, ca })
+          : new http.Agent({ keepAlive: true, maxSockets: config.maxSockets });
+    }
+
     this.logger.debug(`PPA client configured for ${this.host}:${this.port}, ${String(this.timeoutMs)}ms per-call timeout`, {
       serviceOperation: 'ppa',
     });
   }
 
   async deliver(envelope: EventEnvelope): Promise<PpaDeliveryResult> {
-    const path = resolvePpaEndpoint(envelope.eventType);
+    const path = this.basePath + resolvePpaEndpoint(envelope.eventType);
     const body = JSON.stringify(envelope);
 
     const stage: ConnectionStage = { tcpConnected: false, timedOut: false };
@@ -69,14 +102,20 @@ export class HttpsPpaClient implements PpaClient {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) },
       signal: controller.signal,
-      ...this.tlsOptions,
+      agent: this.agent,
     };
     const req = this.mtlsDisabled ? http.request(options) : https.request(options);
 
     req.on('socket', (socket) => {
-      socket.once('connect', () => {
+      // A keep-alive socket handed back from the pool has already connected - only a freshly
+      // dialled one needs its own 'connect' event to mark this stage.
+      if (!socket.connecting) {
         stage.tcpConnected = true;
-      });
+      } else {
+        socket.once('connect', () => {
+          stage.tcpConnected = true;
+        });
+      }
     });
 
     req.write(body);
@@ -114,10 +153,10 @@ export class HttpsPpaClient implements PpaClient {
       const options: https.RequestOptions = {
         host: this.healthUrl.hostname,
         port: this.healthUrl.port,
-        path: '/health/ready',
+        path: `${this.healthBasePath}/health/ready`,
         method: 'GET',
         signal: controller.signal,
-        ...(secure && this.tlsOptions !== undefined ? { ca: this.tlsOptions.ca } : {}),
+        agent: this.healthAgent,
       };
       const req = secure ? https.request(options) : http.request(options);
       req.end();

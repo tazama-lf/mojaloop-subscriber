@@ -120,7 +120,6 @@ export class KafkaClient implements KafkaConnection {
   async connect(): Promise<void> {
     await this.consumer.connect();
     await this.admin.connect();
-    this.connected = true;
     this.logger.log('Kafka consumer connected', { serviceOperation: 'KafkaClient.connect' });
     this.lagPollTimer = setInterval(() => {
       this.pollLag().catch((err: unknown) => {
@@ -139,7 +138,6 @@ export class KafkaClient implements KafkaConnection {
     }
     await this.admin.disconnect();
     await this.consumer.disconnect();
-    this.connected = false;
     this.logger.log('Kafka consumer disconnected', { serviceOperation: 'KafkaClient.disconnect' });
   }
 

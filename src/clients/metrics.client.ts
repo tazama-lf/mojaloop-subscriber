@@ -24,6 +24,7 @@ export class PromClientMetrics implements Metrics {
   private readonly consumerLag: Gauge<'partition'>;
   private readonly ackLatencyMs: Histogram;
   private readonly alerts: Counter<'type' | 'severity'>;
+  private readonly alertsDropped: Counter<'type'>;
 
   constructor(functionName: string) {
     this.registry = new Registry();
@@ -107,6 +108,12 @@ export class PromClientMetrics implements Metrics {
       labelNames: ['type', 'severity'],
       registers: [this.registry],
     });
+    this.alertsDropped = new Counter({
+      name: `${METRIC_PREFIX}alerts_dropped_total`,
+      help: 'Webhook alert POSTs not sent because the in-flight cap was already full, by type - the metrics-based mla_alerts_total sink above is unaffected, so no alert itself is lost.',
+      labelNames: ['type'],
+      registers: [this.registry],
+    });
   }
 
   incrementSkip(reason: string): void {
@@ -163,6 +170,10 @@ export class PromClientMetrics implements Metrics {
 
   incrementAlert(type: string, severity: string): void {
     this.alerts.inc({ type, severity });
+  }
+
+  incrementAlertDropped(type: string): void {
+    this.alertsDropped.inc({ type });
   }
 
   async render(): Promise<string> {

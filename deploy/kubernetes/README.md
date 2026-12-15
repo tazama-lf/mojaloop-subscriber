@@ -23,7 +23,7 @@ CCH cluster.
 | `PPA_BASE_URL` | placeholder in `02-env-configmap.yaml` | **Pending** — set once the network path between MLA and PPA is established and the PPA address is available. |
 | Registry access | see below | Set. |
 | mTLS certificates (MLA → PPA) | see below | Interim certificates provided; target architecture agreed — see "Certificate Provisioning". |
-| PII tokenization secret | not provisioned | **Pending** finalization of secret provisioning and rotation procedure. |
+| PII tokenization secret | not provisioned | **Pending** — CCH still needs to create the secret. Format, minimum length and provisioning command are documented below ("PII Tokenization Secret"); rotation is deliberately out of scope, not pending. |
 | Metrics / health scraping | no action required | `/metrics` and `/health/*` are exposed on the Service; connect your monitoring once the deployment is confirmed reachable. |
 
 ## Deployment Steps
@@ -99,9 +99,38 @@ material is never committed. To complete the trust relationship in the interim:
    authority and this interim CA is retired — no change to the secret's structure or mount path is
    required.
 
+## PII Tokenization Secret
+
+MLA uses this secret as an HMAC key to tokenize PII fields before they leave the process (`US-PII-01`,
+`US-PII-02`). It is read once, from a mounted file, at process startup.
+
+**Format:** raw bytes, used exactly as the HMAC key — not base64, not any other encoding. Surrounding
+whitespace (spaces, tabs, `\r`, `\n`) is trimmed from both ends before use, so a value created with
+`echo` or a YAML block scalar (which typically appends a trailing newline) still produces the same
+token as the same value without one. **Minimum length: 32 bytes.** A shorter secret, or a secret that
+is empty or only whitespace, is refused at boot — MLA will not start rather than tokenize with a weak
+or unkeyed key.
+
+**Provisioning:**
+
+```bash
+kubectl create secret generic cch-mla-pii-secret --namespace mla --from-file=secret=<path-to-32-random-bytes>
+```
+
+Generate the file with, for example, `openssl rand -out secret 32` or `head -c 32 /dev/urandom > secret`
+— any source of 32+ cryptographically random bytes. `--from-file` mounts the file's bytes into the pod
+unmodified; no encoding step is needed on either side.
+
+**This secret has no rotation procedure** — it is long-lived, generated once and not currently rotated
+(confirmed [2026-09-22]; see `plan.md` §16). Changing it changes every subsequent MSISDN/name token, so
+treat it with the same care as key material anywhere else in the system: never commit it, never log it.
+MLA logs a short, non-reversible fingerprint of the loaded secret at boot (at `debug` log level) so two
+environments' keys can be confirmed to match, or confirmed to differ, without exposing either.
+
 ## Outstanding Items
 
-- **PII tokenization secret** — provisioning and rotation procedure still to be finalized.
+- **PII tokenization secret** — provisioning is documented above; rotation is explicitly out of scope
+  (see above), not merely pending.
 - **Network policy** — an egress rule restricting MLA's outbound traffic to the PPA endpoint should be
   added once that endpoint's address is finalized.
 - **Ingress gateway** — the target mTLS architecture (see "Certificate Provisioning") is new
